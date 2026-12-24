@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Uncle Sam Mans Sky</title>
+<meta name="claude:search" content="A playable 3D sci-fi building game in the browser. Dig into smooth alien hills, place drills, belts, smelters and assemblers, feed parts into a red, white and blue rocket that wears a top hat, then launch to a new generated world while the old factory keeps shipping supplies. First-person walking plus an overhead drone view for building. Bright, detailed low-poly look with alien plants and animals. A factory automation and space exploration sandbox.">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Semi+Condensed:wght@500;600;700&family=Saira+Stencil+One&display=swap">
+<style>
+/* Interface reads as painted cargo labels: off-white plates, plum ink, one vermilion for the thing to press. */
+:root{color-scheme:light;--plate:#f5f3ec;--ink:#2a2436;--soft:#6d6679;--line:#dcd7cc;--hot:#e8432e;--sel:#ffc94a;--ok:#2f9e6d}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#7f93c9;color:var(--ink);font:600 15px/1.35 "Saira Semi Condensed","Arial Narrow",Arial,sans-serif;overscroll-behavior:none;user-select:none;-webkit-user-select:none;touch-action:none}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+[hidden]{display:none!important}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.plate{background:var(--plate);border-radius:10px;box-shadow:0 2px 0 rgba(42,36,54,.35)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<style>
+.hud{position:fixed;z-index:2;display:none}
+.play .hud{display:block}
+#goal{left:12px;top:12px;width:min(300px,calc(100vw - 92px));padding:10px 12px 11px;text-align:left}
+#goal h2{margin:0;font-size:18px;line-height:1.15;font-weight:700}
+#goal p{margin:3px 0 0;color:var(--soft);font-size:14px}
+#goal.small p,#goal.small #load,#goal.small #power{display:none}
+#planet{font-size:13px;color:var(--soft)}
+#load{display:grid;gap:3px;margin-top:8px}
+#load>div{display:grid;grid-template-columns:22px 62px 1fr auto;gap:7px;align-items:center;font-size:13px;font-variant-numeric:tabular-nums}
+#load img{width:22px;height:22px}
+.bar{height:7px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--ok);border-radius:4px;transition:width .3s}
+#power{display:grid;grid-template-columns:22px 62px 1fr auto;gap:7px;align-items:center;margin-top:3px;font-size:13px;font-variant-numeric:tabular-nums}
+#power svg{width:15px;margin-left:4px}#power .bar i{background:#4a6be0}#power.low .bar i{background:var(--hot)}#power.low span{color:var(--hot)}
+.pulse{animation:pulse .5s}@keyframes pulse{0%{transform:scale(1)}35%{transform:scale(1.04)}100%{transform:scale(1)}}
+#side{right:12px;top:12px}
+#side button{display:grid;place-items:center;width:52px;height:52px;margin-bottom:8px}
+#side svg,.pad svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#side [aria-pressed=true]{background:var(--sel)}
+</style>
+<button id="goal" class="hud plate" type="button" aria-label="Current goal, tap to shrink">
+  <span id="planet"></span><h2 id="goalT"></h2><p id="goalH"></p>
+  <div id="load"></div>
+  <div id="power"><svg viewBox="0 0 16 22" aria-hidden="true"><path d="M9 1 2 12h5l-1 9 8-12H9z" fill="currentColor"/></svg><span>Power</span><div class="bar"><i id="pwBar"></i></div><span id="pw"></span></div>
+</button>
+<div id="side" class="hud">
+  <button id="bDrone" class="plate" type="button" aria-label="Drone view"><svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="3"/><circle cx="19" cy="6" r="3"/><path d="M7 8l3 3m7-3-3 3M9 11h6v4H9zM10 15l-2 5m6-5 2 5"/></svg></button>
+  <button id="bScan" class="plate" type="button" aria-label="Scan for ore"><svg viewBox="0 0 24 24"><circle cx="12" cy="17" r="1.6" fill="currentColor"/><path d="M8 13.5a5.5 5.5 0 0 1 8 0M5 10a10 10 0 0 1 14 0M2.2 6.6a14.500 14.500 0 0 1 19.600 0"/></svg></button>
+  <button id="bMenu" class="plate" type="button" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button>
+</div>
+
+<style>
+#marks div{position:fixed;left:0;top:0;padding:2px 8px 3px;border-radius:6px;background:var(--ink);color:#fff;font-size:13px;white-space:nowrap;pointer-events:none;z-index:1}
+#cross{left:50%;top:50%;width:22px;height:22px;margin:-11px;pointer-events:none;mix-blend-mode:difference}
+.drone #cross{display:none}
+#cross::before,#cross::after{content:"";position:absolute;background:#fff}#cross::before{left:10px;top:2px;width:2px;height:18px}#cross::after{top:10px;left:2px;height:2px;width:18px}
+#hint{left:50%;top:calc(50% + 26px);transform:translateX(-50%);padding:4px 10px;font-size:14px;max-width:80vw;text-align:center;pointer-events:none}
+#toast{position:fixed;z-index:4;left:50%;top:22%;transform:translate(-50%,-8px);padding:8px 16px;background:var(--ink);color:#fff;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;text-align:center;max-width:min(440px,86vw);width:max-content}
+#toast.on{opacity:1;transform:translate(-50%,0)}
+#relic{position:fixed;z-index:4;left:50%;top:30%;width:min(360px,88vw);transform:translate(-50%,16px) scale(.96);padding:18px 20px;background:#5b36a8;color:#fff;border-radius:14px;text-align:center;opacity:0;pointer-events:none;transition:.35s}
+#relic.on{opacity:1;transform:translate(-50%,0)}
+#relic h2{margin:0 0 4px;font:400 30px/1.05 "Saira Stencil One","Arial Black",sans-serif}#relic p{margin:0;font-size:16px}
+</style>
+<div id="marks"></div>
+<div id="cross" class="hud"></div>
+<div id="hint" class="hud plate" hidden></div>
+<div id="toast" role="status"></div>
+<div id="relic" role="status"><h2 id="relicT"></h2><p id="relicP"></p></div>
+
+<style>
+#dock{left:0;right:0;bottom:0;padding:0 10px 10px;pointer-events:none}
+#dock>*{pointer-events:auto}
+#tip{width:fit-content;max-width:100%;margin:0 auto 7px;padding:6px 12px;font-size:14px;color:var(--soft)}#tip b{color:var(--ink)}
+.cost{display:inline-flex;align-items:center;gap:2px;margin-left:5px;color:var(--ink);vertical-align:middle}.cost img{width:22px;height:22px}
+#pack{display:flex;gap:4px;width:fit-content;max-width:100%;margin:0 auto 6px;padding:2px 8px;overflow-x:auto;scrollbar-width:none;touch-action:pan-x;border-radius:8px;background:var(--ink);color:#fff}
+#pack:empty{display:none}
+#pack span{display:flex;align-items:center;gap:2px;font-size:14px;font-variant-numeric:tabular-nums;padding-right:6px;flex:none}#pack img{width:26px;height:26px}
+#hot{display:flex;gap:4px;width:fit-content;max-width:100%;margin:0 auto;padding:5px;overflow-x:auto;scrollbar-width:none;touch-action:pan-x}
+#hot::-webkit-scrollbar,#pack::-webkit-scrollbar{display:none}
+#hot button{position:relative;flex:none;width:68px;height:70px;border-radius:7px;background:#e6e2d6;display:grid;grid-template-rows:46px 1fr;justify-items:center;font-size:13px;line-height:1;white-space:nowrap;letter-spacing:-.01em;touch-action:pan-x}
+#hot img{width:50px;height:50px;pointer-events:none}
+#hot span{align-self:center;max-width:66px;overflow:hidden;text-overflow:clip}
+#hot i{position:absolute;right:5px;top:4px;font-style:normal;font-size:13px;font-variant-numeric:tabular-nums}
+#hot .none img{opacity:.35}#hot .none i{color:var(--hot)}
+#hot [aria-pressed=true]{background:var(--sel)}
+@media (max-height:480px){#hot button{height:50px;width:58px;grid-template-rows:36px 1fr}#hot img{width:38px;height:38px}#hot span{font-size:13px;letter-spacing:-.03em}#tip{display:none}#goal{width:250px;padding:7px 11px 8px}#goal p{font-size:13px;line-height:1.2}#load{margin-top:4px;gap:0}#side{display:none}.play #side{display:flex;gap:6px}#side button{margin:0;width:46px;height:46px}}
+.pad{display:none}
+.touch.touch .walk .pad,.touch .walk .pad{display:block}
+.pad button{position:fixed;z-index:3;display:grid;place-items:center;width:66px;height:66px;border-radius:50%;background:rgba(245,243,236,.88);box-shadow:0 2px 0 rgba(42,36,54,.35);touch-action:none;font-size:14px}
+.pad button.down{background:var(--sel);transform:translateY(2px);box-shadow:none}
+#bDig{right:16px;bottom:200px;width:78px;height:78px;background:var(--hot);color:#fff}
+#bJump{right:104px;bottom:166px}
+#bPlace{right:20px;bottom:292px;background:var(--sel)}
+#bTurn{right:104px;bottom:246px;width:54px;height:54px}
+#bUse{right:176px;bottom:166px;width:58px;height:58px}
+@media (max-height:480px){#bDig{bottom:104px}#bJump{bottom:98px}#bPlace{bottom:190px}#bTurn{bottom:172px}#bUse{bottom:98px}}
+.touch .drone #bTurnD{display:grid}
+#stick{position:fixed;z-index:3;width:110px;height:110px;margin:-55px;border-radius:50%;border:3px solid rgba(245,243,236,.7);opacity:0;pointer-events:none;transition:opacity .15s}#stick.on{opacity:1}
+#nub{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;border-radius:50%;background:rgba(245,243,236,.85)}
+</style>
+<div id="stick"><div id="nub"></div></div>
+<div class="pad">
+  <button id="bDig" type="button">Dig</button><button id="bJump" type="button">Jump</button>
+  <button id="bPlace" type="button" hidden>Build</button><button id="bTurn" type="button" hidden>Turn</button><button id="bUse" type="button" hidden>Open</button>
+</div>
+<div id="dock" class="hud">
+  <div id="tip" class="plate" hidden></div>
+  <div id="pack"></div>
+  <div id="hot" class="plate" role="toolbar" aria-label="Things to build"></div>
+</div>
+
+<style>
+.sheet{position:fixed;z-index:5;left:50%;bottom:12px;transform:translateX(-50%);width:min(400px,calc(100vw - 20px));max-height:calc(100dvh - 24px);overflow:auto;padding:16px;border-radius:14px;touch-action:pan-y}
+@media (min-width:760px){.sheet{bottom:auto;top:50%;transform:translate(-50%,-50%)}}
+.sheet h2{margin:0 48px 6px 0;font:400 26px/1.05 "Saira Stencil One","Arial Black",sans-serif}
+.sheet p{margin:0 0 10px;font-size:16px}.sheet .quiet{color:var(--soft);font-size:14px;margin-top:10px}
+#panelX{position:absolute;right:8px;top:8px;width:44px;height:44px;font-size:26px;line-height:1}
+.item{display:grid;grid-template-columns:34px 1fr auto;align-items:center;gap:8px;padding:3px 0;border-top:1px solid var(--line);font-size:16px}.item img{width:34px;height:34px}.item b{font-variant-numeric:tabular-nums}
+.recipes{display:grid;grid-template-columns:repeat(auto-fit,minmax(108px,1fr));gap:6px;margin-bottom:10px}
+.recipes button{padding:8px 6px;border-radius:9px;background:#e6e2d6;display:grid;justify-items:center;font-size:14px;text-align:center}.recipes button[aria-pressed=true]{background:var(--sel)}.recipes img{width:52px;height:52px}.recipes span{color:var(--soft);font-size:13px}.recipes [aria-pressed=true] span{color:var(--ink)}
+.foot{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.foot button,#menu button.w{flex:1 1 auto;min-height:46px;padding:0 14px;border-radius:9px;background:#e6e2d6;font-size:16px}
+.foot .main{background:var(--hot);color:#fff}.foot :disabled{opacity:.4;cursor:default}
+#menu .foot{flex-direction:column}
+#menu{z-index:7}
+</style>
+<section id="panel" class="sheet plate" hidden aria-labelledby="panelT"><button id="panelX" type="button" aria-label="Close">×</button><h2 id="panelT"></h2><div id="panelBody"></div><div id="panelF" class="foot"></div></section>
+<section id="menu" class="sheet plate" hidden aria-label="Menu"><h2>Paused</h2><p>Your game saves by itself in this browser.</p>
+  <div class="foot"><button id="mBack" class="main" type="button">Keep playing</button><button id="mSound" type="button">Sound on</button><claude-share hidden><button type="button">Share</button></claude-share><button id="mNew" type="button">Start over</button></div></section>
+
+<style>
+#title{position:fixed;inset:0;z-index:6;display:flex;flex-direction:column;justify-content:flex-end;padding:24px 22px 30px;pointer-events:none;color:#fff;background:linear-gradient(90deg,rgba(42,36,54,.5),rgba(42,36,54,.18) 45%,transparent 70%)}
+#title>*{pointer-events:auto}
+#title h1{margin:0;font:400 clamp(50px,10vw,112px)/.92 "Saira Stencil One","Arial Black",sans-serif;letter-spacing:-.01em}
+#title .lead{max-width:31ch;margin:12px 0 18px;font-size:19px;line-height:1.3;text-wrap:balance}
+#title h1,#title .lead,#title .how{text-shadow:0 1px 14px rgba(42,36,54,.55),0 1px 2px rgba(42,36,54,.4)}
+#title .row{display:flex;gap:10px;flex-wrap:wrap}
+#title button{min-height:54px;padding:0 26px;border-radius:11px;font-size:19px;font-weight:700;background:var(--hot);color:#fff;box-shadow:0 3px 0 rgba(42,36,54,.45)}
+#title button#fresh{background:var(--plate);color:var(--ink)}
+#title .how{margin:18px 0 0;font-size:15px;max-width:46ch}
+@media (min-width:760px){#title{padding:0 0 7vh 6vw}}
+@media (max-width:759px){#title{background:linear-gradient(0deg,rgba(42,36,54,.62),rgba(42,36,54,.2) 42%,transparent 62%)}}
+@media (max-height:480px){#title h1{font-size:54px}#title .lead{margin:6px 0 12px;font-size:16px}#title .how{margin-top:10px;font-size:14px}}
+#warp{position:fixed;inset:0;z-index:8;display:grid;place-content:center;justify-items:center;padding:24px;text-align:center;background:#fff4e4;opacity:0;transition:opacity .8s}
+#warp.on{opacity:1}
+#warp h2{margin:0;font:400 clamp(38px,9vw,84px)/.95 "Saira Stencil One","Arial Black",sans-serif}#warp p{margin:12px 0 0;font-size:19px;max-width:36ch;text-wrap:balance}#warpLine{color:var(--hot)}
+#fail{position:fixed;inset:auto 16px 50%;z-index:9;padding:16px;text-align:center}
+</style>
+<main id="title">
+  <h1>Uncle Sam<br>Mans Sky</h1>
+  <p class="lead">Dig up a planet. Turn it into a factory. Build your way to the next one.</p>
+  <div class="row"><button id="go" type="button" disabled>Land</button><button id="fresh" type="button" hidden>New game</button></div>
+  <p class="how" id="keys" hidden>WASD to walk, Space to jump and hold for jetpack, left mouse to dig, right mouse to build, V for the drone, F to scan, R to turn, E to open.</p>
+  <p class="how" id="taps" hidden>Left thumb walks, right thumb looks. Hold Jump for the jetpack. In the drone view, drag belts with a finger and move with two.</p>
+</main>
+<div id="warp" hidden><h2 id="warpName"></h2><p id="warpText"></p><p id="warpLine"></p></div>
+<div id="fail" class="plate" role="alert" hidden></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
