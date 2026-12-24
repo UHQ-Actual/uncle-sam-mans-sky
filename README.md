@@ -26,6 +26,19 @@ Three relics on each planet unlock new machines and upgrades.
 
 ![Building from the drone](docs/drone.jpg)
 
+## The little brother
+
+He is eight, he is called Tater, and he is coming with you. He walks too close, runs into you, asks questions without waiting for the answer, and wants to borrow your digger, scanner, jetpack and drone.
+
+![Tater standing too close](docs/brother.jpg)
+
+- Say yes and he runs off with it for a while. He sometimes comes back with rock and ore.
+- Say no and he keeps asking.
+- Say nothing and he may just take it.
+- A snack made of fiber buys about a minute of quiet. You can also send him to wait by the ship, which works until he gets bored.
+
+You can rename him or leave him at home from the menu.
+
 ## Controls
 
 | Action | Keyboard and mouse | Touch |
@@ -38,7 +51,11 @@ Three relics on each planet unlock new machines and upgrades.
 | Turn a machine | R | Turn |
 | Drone view | V | Drone button |
 | Scan for ore | F | Scan button |
-| Open a machine | E | Tap it |
+| Open a machine, talk to your brother | E | Tap it |
+| Answer your brother | Y or N | Buttons |
+| Menu | M or Esc | Menu button |
+
+The menu has a Light graphics setting for phones and older computers.
 
 In the drone view, drag to lay belts. Pan with WASD, a right-button drag or two fingers, and zoom with the wheel or a pinch.
 
@@ -48,6 +65,7 @@ In the drone view, drag to lay belts. Pan with WASD, a right-button drag or two 
 | --- | --- |
 | `js/world.js` | Planet generation, block storage, and turning blocks into smooth terrain. No graphics calls. |
 | `js/sim.js` | The factory: belts, machines, recipes, power, deliveries. No graphics calls. |
+| `js/brother.js` | The little brother: movement, moods, borrowing, and everything he says. |
 | `js/models.js` | Every model, built in code. There are no asset files. |
 | `js/render.js` | WebGL 2 renderer and shaders. |
 | `js/audio.js` | Synthesised sound. |
