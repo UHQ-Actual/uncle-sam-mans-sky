@@ -5,6 +5,8 @@ import { Renderer, norm, mix, cross, dot } from './render.js';
 import { rgb } from './models.js';
 import { sound } from './audio.js';
 import { Brother, TOOLS } from './brother.js';
+import { Rig } from './tater.js';
+import { Night, YELLS } from './night.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -13,6 +15,9 @@ document.documentElement.classList.toggle('touch', touch);
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const sstep = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const KEY = 'overburden-save-1' /* first working title; kept so old saves load */, DAY = 420, REACH = 6.5, RANGE = 44;
+// Controls, all in one place. Labels on screen are filled in from here, so changing a key is a one-line job.
+const CTRL = { up: 'KeyE', left: 'KeyS', down: 'KeyD', right: 'KeyF', use: 'KeyR', turn: 'KeyT', scan: 'KeyG', drone: 'KeyV', back: 'KeyW', yell: 'KeyQ', rocks: 'KeyA', dig: 'KeyH', build: 'KeyB', menu: 'KeyM', yes: 'KeyY', no: 'KeyN' };
+const keyName = a => CTRL[a].replace('Key', '');
 const FACING = { yaw: -.42, pitch: -.02 };   // looking past the ship towards the first ore
 
 // ---- State ---------------------------------------------------------------------------------
@@ -36,7 +41,7 @@ const unlocked = t => !BUILD[t].perk || G.perks.has(BUILD[t].perk);
 let packDirty = true;
 
 function startWorld(seed, n, save) {
-  world = new World(seed, n); G.n = n; G.hold = save?.hold || {};
+  world = new World(seed, n, !save || save.gen > 1); G.n = n; G.hold = save?.hold || {};
   if (save) { for (const [i, b] of save.edits) world.set(i & 127, i >> 14, (i >> 7) & 127, b); world.ore = new Map(save.ore); save.relics.forEach((g, i) => { if (world.relics[i]) world.relics[i].got = g; }); }
   sim = new Sim(world, G.perks);
   if (save) for (const e of save.ents) { const { t, x, y, z, d, ...rest } = e; sim.add(t, x, y, z, d, rest); }
@@ -44,7 +49,7 @@ function startWorld(seed, n, save) {
   R.setWorld(world); R.remesh(); seedLife();
   const L = world.landing;
   if (save) Object.assign(P, save.p); else Object.assign(P, { x: L.x + 5.5, z: L.z + 7.5, y: L.y + .02, vx: 0, vy: 0, vz: 0, ...FACING });
-  bro.reset(wrap(P.x - 1.6), P.y + .1, wrap(P.z + 1.2)); puffs = [];
+  bro.reset(wrap(P.x - 1.6), P.y + .1, wrap(P.z + 1.2)); raid.reset(); raid.wins = G.flags.nights || 0; raid.done = G.tod > .6; puffs = [];
   D.x = D.z = 0; D.y = L.y; paint = null; digging = null; scan = null; marks = []; lightT = 0; parts = []; packDirty = true;
 }
 function newGame() {
@@ -54,7 +59,7 @@ function newGame() {
 function save() {
   if (!sim || G.mode === 'title' || cine) return;
   const ents = sim.list.map(({ out, outs, feeds, ore, src, lastD, wait, turn, ramp, on, why, dry, ...e }) => e);
-  const s = { v: 1, seed: world.seed, n: G.n, inv: G.inv, perks: [...G.perks], lines: G.lines, hold: G.hold, tod: G.tod, step: G.step, flags: G.flags,
+  const s = { v: 1, gen: world.stones ? 2 : 1, seed: world.seed, n: G.n, inv: G.inv, perks: [...G.perks], lines: G.lines, hold: G.hold, tod: G.tod, step: G.step, flags: G.flags,
     bro: bro.save(), p: { x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch }, edits: [...world.edits], ore: [...world.ore], relics: world.relics.map(r => r.got), ents };
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: the game still plays */ }
 }
@@ -69,8 +74,8 @@ const f = k => G.flags[k] || 0;
 const has = t => sim.list.some(e => e.t === t);
 const GOALS = [
   { t: 'Dig up some rock', h: () => touch ? 'Drag the right side to look, then hold Dig.' : 'Aim at the ground and hold the left mouse button.', ok: () => f('dug') >= 6 },
-  { t: 'Scan for ore', h: () => touch ? 'Tap the scan button.' : 'Press F.', ok: () => f('scanned') },
-  { t: 'Send up the drone', h: () => (touch ? 'Tap the drone button' : 'Press V') + ' to build from above.', ok: () => f('drone') },
+  { t: 'Scan for ore', h: () => touch ? 'Tap the scan button.' : `Press ${keyName('scan')}.`, ok: () => f('scanned') },
+  { t: 'Send up the drone', h: () => (touch ? 'Tap the drone button' : `Press ${keyName('drone')}`) + ' to build from above.', ok: () => f('drone') },
   { t: 'Put a drill on the iron', h: () => 'Iron is the pale blue ore. Pick Drill below, then ' + (touch ? 'tap' : 'click') + ' the patch.', ok: () => sim.list.some(e => e.t === 'drill' && !e.rock) },
   { t: 'Smelt iron', h: () => 'Place a smelter near the ship, then drag a belt from the drill into it.', ok: () => (sim.made.iron || 0) > 0 || f('ship_iron') },
   { t: 'Belt iron into the ship', h: () => 'Drag from the smelter to the ship. What the ship does not need goes to your pack.', ok: () => f('ship_iron') >= 5 },
@@ -205,19 +210,20 @@ function removeEnt(e) {
 }
 const HARD = { 1: .28, 2: .28, 3: .45, 4: .6, 5: .55, 6: .55, 7: .7, 8: .35, 10: .5, 11: .4, 12: .35, 13: .2, 15: .25 };
 function digBlock(x, y, z, b) {
-  const col = [...R.pal.slice(b * 3, b * 3 + 3)];
+  const rk = flora(b) && world.treeAt.get(idx(x, y, z))?.rock, col = rk ? [...R.pal.slice(9, 12)] : [...R.pal.slice(b * 3, b * 3 + 3)];
   const plant = flora(b) && world.treeAt.get(idx(x, y, z)); world.set(x, y, z, 0); burst(x + .5, y + .5, z + .5, col, 10);
-  if (plant) for (const c of plant.cells) burst((c & 127) + .5, (c >> 14) + .5, ((c >> 7) & 127) + .5, [...R.pal.slice(33, 36)], 3); sound.crack(); lightT = 0; G.flags.dug = f('dug') + 1; bro.notice('dig', .12, 50);
-  if (ORE_ITEM[b]) give(ORE_ITEM[b], 3); else if (flora(b)) give('fiber', plant ? Math.max(2, Math.round(plant.cells.length / 4)) : 1); else if (b === B.PANEL) give('iron'); else if (b === B.LAMP) { give('crystal'); give('rock'); } else give('rock', b === B.ROCK || b === B.DEEP ? 2 : 1);
+  if (plant) for (const c of plant.cells) burst((c & 127) + .5, (c >> 14) + .5, ((c >> 7) & 127) + .5, plant.rock ? [...R.pal.slice(9, 12)] : [...R.pal.slice(33, 36)], 3); sound.crack(); lightT = 0; G.flags.dug = f('dug') + 1; bro.notice('dig', .12, 50);
+  if (ORE_ITEM[b]) give(ORE_ITEM[b], 3); else if (plant?.rock) give('rock', Math.max(3, Math.round(plant.cells.length / 5))); else if (flora(b)) give('fiber', plant ? Math.max(2, Math.round(plant.cells.length / 4)) : 1); else if (b === B.PANEL) give('iron'); else if (b === B.LAMP) { give('crystal'); give('rock'); } else give('rock', b === B.ROCK || b === B.DEEP ? 2 : 1);
 }
 function updateDig(dt) {
+  if (act.dig && G.mode === 'walk' && !panelFor && !cine && !bro.lent('digger') && raid.zap(dt, [cam.C[0] + cam.eye[0], cam.eye[1], cam.C[2] + cam.eye[2]], cam.f)) { digging = null; return; }
   if (act.dig && bro.lent('digger')) { digging = null; if (!act.warned) { act.warned = 1; toast(`${bro.name} has your digger`); sound.no(); } return; }
   const on = act.dig && G.mode === 'walk' && !panelFor && look;
   if (!on || (!look.e && !HARD[look.b]) || look.e?.t === 'ship') { digging = null; if (act.dig && look?.b && !HARD[look.b] && !act.warned) { act.warned = 1; toast('Too hard to dig'); } return; }
   const id = idx(look.x, look.y, look.z);
   if (!digging || digging.id !== id) digging = { id, t: 0, n: look.e ? .3 : HARD[look.b] };
   digging.t += dt; digging.tick = (digging.tick || 0) - dt;
-  if (digging.tick <= 0) { digging.tick = .09; sound.dig(); const c = look.b ? [...R.pal.slice(look.b * 3, look.b * 3 + 3)] : [1, .9, .7]; spark(look.at[0] + cam.C[0], look.at[1], look.at[2] + cam.C[2], c, 1.6, .08); }
+  if (digging.tick <= 0) { digging.tick = .09; sound.dig(); const q = look.b === B.CAP && world.treeAt.get(id)?.rock ? B.ROCK : look.b, c = q ? [...R.pal.slice(q * 3, q * 3 + 3)] : [1, .9, .7]; spark(look.at[0] + cam.C[0], look.at[1], look.at[2] + cam.C[2], c, 1.6, .08); }
   if (digging.t >= digging.n) { look.e ? removeEnt(look.e) : digBlock(look.x, look.y, look.z, look.b); digging = null; }
 }
 function placeLook() {
@@ -308,36 +314,88 @@ const broEnt = { t: 'bro' };
 const bro = new Brother({
   P, world: () => world, time: () => G.t, busy: () => G.mode === 'drone', paused: () => !!panelFor || !!cine || !$('menu').hidden,
   solid, at: (x, y, z) => sim.at(x, y, z), belt: e => { const v = G.perks.has('belts') ? 2.9 : 1.8; return [DIRS[e.d][0] * v, DIRS[e.d][1] * v]; },
-  voice: t => sound.babble(t, clamp(1.15 - Math.hypot(delta(bro.x - P.x), delta(bro.z - P.z)) / 22, .15, 1)),
+  voice: (t, calm) => sound.babble(t, calm, clamp(1.15 - Math.hypot(delta(bro.x - P.x), delta(bro.z - P.z)) / 22, .15, 1)),
   patter: d => sound.patter(1 - d / 9), ui: () => { sayText = ''; panelSig = ''; syncUI(); },
   bump: (x, z) => { P.vx += x * 1.7; P.vz += z * 1.7; const c = Math.cos(P.yaw), q = Math.sin(P.yaw); kick.v += (x * c + z * q >= 0 ? 1 : -1) * (1.1 + Math.abs(x * c + z * q) * .22); kick.p = .35 + Math.random() * .3; sound.bump(); if (digging) digging = null; },
+  // Height of whatever he is standing on, as it is drawn.
+  floor: (x, y, z) => { const X = Math.floor(x), Z = Math.floor(z); for (let Y = Math.floor(y + .7); Y >= Math.floor(y - 1.2); Y--) { const e = sim.at(X, Y, Z); if (!e) continue; if (e.t !== 'belt') return Y < y - .4 ? Y + 1 : null; const c = Math.cos(e.d * HALF), q = Math.sin(e.d * HALF), l = clamp((x - X - .5) * c + (z - Z - .5) * q, -.5, .5); return Y + .18 + (e.ramp > 0 ? l + .5 : e.ramp < 0 ? .5 - l : 0); } return world.drawn(x, y, z); },
+  scrape: (x, y, z) => { burst(x, y + .05, z, [...R.pal.slice(9, 12)], 4); if (Math.hypot(delta(x - P.x), delta(z - P.z)) < 16) sound.dig(); }, gotRock: () => { give('rock', 1); G.flags.rocks = f('rocks') + 1; sound.pop(); },
+  advice, order: n => raid.yell(n), threat: () => raid.al, beast: () => raid.beast,
   jet: (x, y, z) => { if (Math.random() < .7) spark(x, y, z, [1, .7, .3], .8, .08); if (Math.random() < .25) puff(x, y - .1, z, .22, .8, .3, [.95, .93, .9]); },
   boop: (x, z) => { if (!scan || scan.r > 25) scanFrom(x, z); }, digAt: (x, y, z, b) => { const c = [...R.pal.slice(b * 3, b * 3 + 3)]; world.set(x, y, z, 0); burst(x + .5, y + .6, z + .5, c, 10); sound.crack(); },
   canLend: t => t === 'digger' ? f('dug') > 3 : t === 'scanner' ? f('scanned') : t === 'drone' ? f('drone') && G.mode === 'walk' : G.mode === 'walk',
   lent: t => { toast(`${bro.name} borrowed your ${TOOLS[t].name}`); digging = null; }, returned: (t, found, early) => { for (const k in found) give(k, found[k]); if (t === 'jetpack' && !early) P.fuel = 0; sound.link(); },
 });
+// What he comes up with when he is thinking clearly. All of it is true.
+let lastAdvice = '';
+function advice() {
+  const out = [], n = need(), short = Object.keys(n).filter(left), stuck = sim.list.filter(e => e.why && BUILD[e.t]);
+  if (ready()) out.push('The launch list is full. We can leave whenever you are ready.');
+  else for (const k of short) out.push(`We still need ${left(k)} of ${ITEMS[k].name.toLowerCase()}. I would put everything into that.`);
+  if (sim.ratio < .98) out.push(`Power is at ${Math.round(sim.ratio * 100)} percent, so every machine is running slow. Build another solar panel.`);
+  if (stuck.length) { const e = stuck[(Math.random() * stuck.length) | 0]; out.push(`One ${BUILD[e.t].name.toLowerCase()} has stopped. ${e.why.replace(/\.$/, '')}.`); }
+  const near = world.relics.filter(q => !q.got).map(q => Math.hypot(delta(q.x - P.x), delta(q.z - P.z))).sort((a, b) => a - b)[0]; if (near) out.push(`There is a relic about ${Math.round(near / 5) * 5} steps away. Scan and follow the violet light.`);
+  if (!f('drone')) out.push('Building is easier from above. Send up the drone.');
+  const l = out.filter(q => q !== lastAdvice); return lastAdvice = l[(Math.random() * l.length) | 0] || '';
+}
+function yell() { if (!bro.on || cine || G.mode === 'title' || panelFor && panelFor !== broEnt) return; if (yell.t > G.t) return; yell.t = G.t + .55; sound.shout(); toast(`${bro.name.toUpperCase()}!`); kick.p = Math.max(kick.p, .12); bro.yell(); }
+function sendForRocks() { if (!bro.on || cine || G.mode === 'title') return; if (bro.loan) { toast(`${bro.name} is busy with your ${TOOLS[bro.loan].name}`); sound.no(); return; } if (bro.rocks()) sound.pop(); }
+// The night shift. See night.js.
+const raid = new Night({
+  P, G, bro, world: () => world, sound, toast, puff, burst, spark, ui: () => { sayText = ''; panelSig = ''; syncUI(); }, enabled: () => SET.night,
+  machines: () => sim.list.filter(e => /^(drill|smelter|assembler|solar|wind)$/.test(e.t)), has: e => sim.list.includes(e),
+  goo: e => { burst(e.x + .5, e.y + 1, e.z + .5, [.35, .95, .62], 24); sound.splat(); toast(`Your ${BUILD[e.t].name.toLowerCase()} is covered in goo. It stops for a minute.`, true); },
+  shove: (x, z) => { P.vx += x; P.vz += z; P.vy = 5.2; P.ground = false; kick.p = .7; kick.v += 2; sound.hit(); if (digging) digging = null; },
+  rob: () => { const l = Object.keys(G.inv).filter(k => G.inv[k] > 0); if (!l.length) return; const k = l[(Math.random() * l.length) | 0], n = Math.min(4, G.inv[k]); G.inv[k] -= n; packDirty = true; toast(`It took ${list({ [k]: n })}`); },
+  loot: (a, wins) => { G.flags.nights = wins; const n = 6 + Math.min(6, wins); give('crystal', n); toast(`It dropped ${list({ crystal: n })}`, true); },
+  shake: v => { kick.p = Math.max(kick.p, .25 + v * .5); kick.v += (Math.random() < .5 ? -1 : 1) * v * 2.2; },
+});
 // Is he the thing you are looking at? Tested against an upright box around him.
 function pickBro(dir, max) {
-  if (!bro.on || cine) return null; const bx = delta(bro.x - cam.C[0]) - cam.eye[0], bz = delta(bro.z - cam.C[2]) - cam.eye[2], h = Math.hypot(dir[0], dir[2]); if (h < .05) return null;
+  if (!bro.on || cine || bro.mode === 'duty') return null; const bx = delta(bro.x - cam.C[0]) - cam.eye[0], bz = delta(bro.z - cam.C[2]) - cam.eye[2], h = Math.hypot(dir[0], dir[2]); if (h < .05) return null;
   const t = (bx * dir[0] + bz * dir[2]) / (h * h); if (t < .1 || t > max) return null; const off = Math.abs(bx * dir[2] - bz * dir[0]) / h, X = cam.eye[0] + dir[0] * t, Z = cam.eye[2] + dir[2] * t, y = cam.eye[1] + dir[1] * t + cam.bend * (X * X + Z * Z) - bro.y - bro.lift;
   return off < .34 && y > -.05 && y < 1.5 ? { e: broEnt, t } : null;
 }
 let sayText = '', sayW = 0, sayH = 0;
 function drawSay() {
   const o = $('say'), on = bro.on && bro.text && !cine && G.mode !== 'title' && !panelFor; if (o.hidden === !!on) o.hidden = !on; if (!on) { sayText = ''; return; }
-  const key = bro.text + (bro.asking || ''); if (key !== sayText) { sayText = key; $('sayText').textContent = bro.text; $('sayName').textContent = bro.name; $('sayBtns').hidden = !bro.asking; o.style.animation = 'none'; void o.offsetWidth; o.style.animation = ''; sayW = o.offsetWidth; sayH = o.offsetHeight; }
-  const p = project(bro.x, bro.y + bro.lift + 1.62, bro.z), dock = $('dock').offsetHeight, tall = innerHeight > innerWidth, thumbs = touch && G.mode === 'walk', low = innerHeight - (thumbs && tall ? 384 : dock + 14) - sayH, side = 14; let x, y, off = !p || p[0] < -40 || p[0] > innerWidth + 40 || p[1] < 0 || p[1] > innerHeight;
+  const key = bro.text + (bro.asking || ''); if (key !== sayText) { sayText = key; $('sayText').textContent = bro.text; $('sayName').textContent = bro.mode === 'duty' ? `${bro.name}, on duty` : bro.name; $('sayFace').src = raid.beast ? ICON.beast : ICON.bro; $('sayBtns').hidden = !bro.asking; o.style.animation = 'none'; void o.offsetWidth; o.style.animation = ''; sayW = o.offsetWidth; sayH = o.offsetHeight; }
+  const p = project(bro.x, bro.y + bro.lift + (raid.beast ? 3.3 : 1.62), bro.z), dock = $('dock').offsetHeight, tall = innerHeight > innerWidth, thumbs = touch && G.mode === 'walk', low = innerHeight - (thumbs && tall ? 384 : dock + 14) - sayH, side = 14; let x, y, off = !p || p[0] < -40 || p[0] > innerWidth + 40 || p[1] < 0 || p[1] > innerHeight;
   if (off !== o.classList.contains('off')) { o.classList.toggle('off', off); sayW = o.offsetWidth; sayH = o.offsetHeight; }
   if (off) { x = innerWidth > 760 ? innerWidth / 2 - sayW - 60 : side; y = low; } else { x = clamp(p[0] - sayW / 2, 10, innerWidth - sayW - (thumbs && !tall ? 180 : touch ? 10 : 80)); y = clamp(p[1] - sayH - 14, G.mode === 'walk' && innerWidth < 760 ? $('goal').offsetHeight + 24 : 60, low); }
   o.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
 }
+// You, as the drone sees you. Same skeleton as your brother, a size up.
+const samRig = new Rig(), SAM = 1.24; let samAt = null;
+function poseSam(dt) {
+  if (G.m < .02) { samRig.reset(); samAt = null; return; } const v = samAt ? Math.hypot(delta(P.x - samAt[0]), delta(P.z - samAt[1])) / Math.max(dt, .001) : 0; samAt = [P.x, P.z]; R.models.sam.bones = samRig.m;
+  samRig.update(dt, { x: P.x / SAM, y: P.y / SAM, z: P.z / SAM, a: P.yaw - HALF, v: Math.min(8, v) / SAM, ground: P.ground, floor: (x, y, z) => { const h = bro.api.floor(x * SAM, y * SAM, z * SAM); return h === null ? null : h / SAM; }, pose: 'rest', look: null });
+}
+// On the title screen he runs laps around the rocket.
+const titleBro = { x: 0, y: 0, z: 0, a: 0, v: 3.4, ground: true, pose: 'cheer', look: null, talk: false, floor: (x, y, z) => world.drawn(x, y, z) };
+function poseTitle(dt) {
+  if (!bro.on || !world) return; const L = world.landing, q = -G.t * .92 + 1.2, r = 3.7 + Math.sin(G.t * .7) * .2, o = titleBro; o.x = L.x + .5 + Math.cos(q) * r; o.z = L.z + .5 + Math.sin(q) * r; o.y = L.y; o.a = q - Math.PI / 2; o.pose = G.t % 9 < 3 ? 'cheer' : 'rest'; bro.rig.update(dt, o);
+}
+let dutyN = -1;
+function drawDuty() {
+  const on = !!raid.al && !raid.beast && raid.al.k !== 'leave' && raid.al.k !== 'flung' && !panelFor && !cine, o = $('duty'); if (o.hidden === on) o.hidden = !on; if (!on) return;
+  const n = raid.duty ? YELLS : Math.floor(raid.meter + .01); if (n !== dutyN) { dutyN = n; o.querySelectorAll('i').forEach((q, i) => q.classList.toggle('on', i < n)); $('dutyB').textContent = raid.duty ? 'Stand back' : `Yell at ${bro.name}`; }
+}
+function drawNight() {
+  if (cine) return; const a = raid.al, u = raid.duty;
+  if (a) { R.models.alien.bones = raid.ar.m; R.put('alien', a.x, a.y - (a.sink || 0), a.z, a.a + a.spin, 0, raid.size()); }
+  if (raid.beast) { R.models.beast.bones = raid.br.m; R.put('beast', u.x, u.y, u.z, u.a, 0, raid.big()); }
+  else if (u) { const p = [delta(u.x - cam.C[0]), u.y, delta(u.z - cam.C[2])], k = Math.min(1, u.t); R.beam(p, [p[0], p[1] + 26, p[2]], .35 + u.t * .35, [.5 * k, .3 * k, .1 * k], 1); R.beam([p[0], p[1] + .7, p[2]], [p[0], p[1] + .7, p[2]], 1.5 * k, [.3 * k, .17 * k, .05 * k]);
+    for (let i = 0; i < 14; i++) { const q = i / 14, g = u.t * (7 + i % 3) + i * 2.4, h = (q + u.t * .9) % 1; R.put('mote', u.x + Math.cos(g) * (.75 - h * .3), u.y + bro.lift + h * 1.7, u.z + Math.sin(g) * (.75 - h * .3), 0, 0, .09 * Math.sin(h * Math.PI) * k, .6, 0, 1, .72, .25); } }
+  if (raid.star) { const q = raid.star, k = Math.sin(Math.min(1, q.t / 1.2) * Math.PI), p = [delta(q.x - cam.C[0]), q.y, delta(q.z - cam.C[2])]; R.beam(p, p, 3.2 * k, [k, k, k]); }
+  for (const e of sim.list) if (e.gum > 0) R.put('goo', e.x + .5, e.y + (e.t === 'solar' ? -.32 : e.t === 'wind' ? -.75 : .04), e.z + .5, e.d * HALF, 0, Math.min(1, e.gum / 3), 0, 0, 1, 1, 1, .8, true);
+}
 function drawBro() {
-  let { x, y, z, a, walk } = bro, pose = bro.pose(), talk = bro.talkT > 0; if (!bro.on) return;
-  if (cine) { if (cine.k !== 'title') return; const L = world.landing, q = -G.t * .42 + 1.2, r = 3.5 + Math.sin(G.t * .7) * .25; x = L.x + .5 + Math.cos(q) * r; z = L.z + .5 + Math.sin(q) * r; y = world.surface(Math.floor(x), Math.floor(z)) + world.lift(x, world.surface(Math.floor(x), Math.floor(z)), z) + Math.abs(Math.sin(G.t * 9)) * .07; a = q - Math.PI / 2; walk = .95; pose = 2; talk = false; } else y += bro.lift;
-  const bob = bro.ground || cine ? Math.sin(G.t * (walk > .2 ? 14 : 2.4)) * (walk > .2 ? .018 : .008) : 0; y += Math.max(0, bob);
-  R.put('bro', x, y, z, a, Math.min(.99, walk) + pose * 2); R.put((talk && Math.sin(G.t * 23) > -.25) || (bro.munch > 0 && Math.sin(G.t * 11) > 0) ? 'broTalk' : 'broSmile', x, y, z, a);
-  R.put('broBowl', x, y, z, a, 0, 1, 0, 0, 1, 1, 1, .3, true);
-  if (bro.loan && bro.loan !== 'jetpack' && !cine) { const c = Math.cos(a), q = Math.sin(a), X = .36, Z = .215; R.put('tool', x + X * c - Z * q, y + .56, z + X * q + Z * c, a, 1, .85); }
+  if (!bro.on || cine && cine.k !== 'title' || raid.beast) return; const o = cine ? titleBro : bro, { x, z, a } = o, y = bro.rig.y, talk = !cine && bro.talkT > 0; R.bones = bro.rig.m;
+  R.put('bro', x, y, z, a); R.put((talk && Math.sin(G.t * 23) > -.25) || (!cine && bro.munch > 0 && Math.sin(G.t * 11) > 0) ? 'broTalk' : !cine && (bro.calm || bro.mode === 'sulk') ? 'broFlat' : 'broSmile', x, y, z, a);
+  R.put('broBowl', x, y, z, a, 0, 1, 0, 0, 1, 1, 1, .3, true); if (cine) return;
+  if (bro.loan && bro.loan !== 'jetpack') { const h = bro.rig.hand[0], p = bro.rig.world(bro, [h[0] + .1, h[1] + .075, h[2]]); R.put('tool', ...p, a, 1, .8); }
+  if (bro.carry) { const [h, l] = bro.rig.hand, p = bro.rig.world(bro, [(h[0] + l[0]) / 2 + (bro.offerT > 0 ? .06 : .035), (h[1] + l[1]) / 2 - (bro.offerT > 0 ? .0 : .06), (h[2] + l[2]) / 2]), c = R.pal; R.put('boulder', ...p, a + .6, 0, .2, 0, 0, c[9] * 1.15 + .03, c[10] * 1.15 + .03, c[11] * 1.15 + .03); }
 }
 
 // ---- Wildlife ------------------------------------------------------------------------------------
@@ -367,14 +425,14 @@ function drawLife() {
 // ---- Launch and landing ------------------------------------------------------------------------
 function launch() {
   if (!ready()) return;
-  if (bro.loan) bro.giveBack(true); bro.asking = null; bro.text = ''; closePanel(); const r = sim.rates(); if (Object.keys(r).length) G.lines.push({ from: world.name, r });
+  if (raid.duty) raid.stand(); raid.reset(); if (bro.loan) bro.giveBack(true); bro.asking = null; bro.mode = 'follow'; bro.text = ''; closePanel(); const r = sim.rates(); if (Object.keys(r).length) G.lines.push({ from: world.name, r });
   G.m = 0; G.tool = null; cine = { k: 'up', t: 0 }; G.mode = 'walk'; if (document.pointerLockElement) document.exitPointerLock(); sound.launch(); syncUI();
 }
 function cineCamera(dt, asp) {
   const L = world.landing, c = cine; c.t += dt;
   let y = 0;
   if (c.k === 'up') { y = Math.max(0, c.t - 1.4) ** 2.4 * 1.6; if (c.t > 5 && !c.next) { c.next = true; showWarp(); } }
-  if (c.k === 'down') { const q = Math.max(0, 1 - c.t / 3.4); y = q * q * 70; if (c.t > 4.4) { cine = null; Object.assign(P, FACING); G.m = 0; syncUI(); save(); toast(`Flag planted on ${world.name}`); lock(true); return updateCamera(0); } }
+  if (c.k === 'down') { const q = Math.max(0, 1 - c.t / 3.4); y = q * q * 70; if (c.t > 4.4) { cine = null; Object.assign(P, FACING); G.m = 0; syncUI(); save(); toast(`Landed on ${world.name}`); lock(true); return updateCamera(0); } }
   c.y = y; c.flame = c.k === 'up' ? (c.t > .6 ? 1 : 0) : c.k === 'down' && c.t < 3.3 ? 1 : 0;
   const a = c.k === 'title' ? .75 + G.t * .035 : 1.15 + c.t * .09, far = c.k === 'title' ? (asp < .8 ? 17 : 13.5) : 13;
   cam.C = [L.x + .5, 0, L.z + .5];
@@ -460,7 +518,7 @@ function drawCompass() {
   if (!comp) { comp = []; for (let i = 0; i < 24; i++) { const n = { 0: 'N', 6: 'E', 12: 'S', 18: 'W' }[i], e = el('span', n ? (i ? '' : 'n') : 't', n || ''); box.append(e); comp.push([e, i / 24 * Math.PI * 2]); } comp.pins = new Map(); }
   const w = box.clientWidth, place = (e, a) => { let d = a - P.yaw; d -= Math.PI * 2 * Math.round(d / (Math.PI * 2)); const x = d / 1.25 * w / 2; e.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px),-50%)`; e.style.opacity = Math.abs(x) > w / 2 - 6 ? 0 : 1 - Math.max(0, Math.abs(x) / (w / 2) - .7) * 2.4; };
   for (const [e, a] of comp) place(e, a);
-  const L = world.landing, pins = [{ id: 'ship', x: L.x + .5, z: L.z + .5, k: 'ship' }]; if (bro.on) pins.push({ id: 'bro', x: bro.x, z: bro.z, k: 'bro' }); for (const m of marks) if (m.until > G.t) pins.push({ id: m.name + m.x, x: m.x, z: m.z, k: m.k || 'relic' });
+  const L = world.landing, pins = [{ id: 'ship', x: L.x + .5, z: L.z + .5, k: 'ship' }]; if (bro.on) pins.push({ id: 'bro', x: bro.x, z: bro.z, k: 'bro' }); if (raid.al && raid.al.k !== 'flung') pins.push({ id: 'alien', x: raid.al.x, z: raid.al.z, k: 'alien' }); for (const m of marks) if (m.until > G.t) pins.push({ id: m.name + m.x, x: m.x, z: m.z, k: m.k || 'relic' });
   const live = new Set(); for (const p of pins) { live.add(p.id); let e = comp.pins.get(p.id); if (!e) { e = el('span'); e.append(icon(p.k)); box.append(e); comp.pins.set(p.id, e); } place(e, Math.atan2(delta(p.x - P.x), -delta(p.z - P.z))); }
   for (const [id, e] of comp.pins) if (!live.has(id)) { e.remove(); comp.pins.delete(id); }
 }
@@ -482,14 +540,16 @@ function closePanel() { if (!panelFor) return; panelFor = null; $('panel').hidde
 const row = (k, a, b) => { const r = el('div', 'item'); r.append(icon(k), el('span', '', ITEMS[k].name), el('b', '', b === undefined ? a : `${a} of ${b}`)); return r; };
 const btn = (t, fn, main) => { const b = el('button', main ? 'main' : '', t); b.type = 'button'; b.onclick = () => { fn(); panelSig = ''; if (panelFor) fillPanel(); }; return b; };
 function fillBro() {
-  const sig = JSON.stringify([bro.loan, bro.asking, bro.mode, bro.quiet > 0, G.inv.fiber > 0, bro.text, bro.name]); if (sig === panelSig) return; panelSig = sig;
-  $('panelT').textContent = bro.name; $('panelI').src = ICON.bro; $('panelS').textContent = bro.loan ? `Has your ${TOOLS[bro.loan].name}` : bro.quiet > 0 ? 'Chewing. Enjoy the quiet.' : bro.mode === 'wait' ? 'Waiting by the ship, for now' : 'Eight years old. Full of questions.'; $('panelS').className = bro.loan ? 'bad' : bro.quiet > 0 ? 'good' : '';
+  const sig = JSON.stringify([bro.loan, bro.asking, bro.mode, bro.calm, bro.quiet > 0, G.inv.fiber > 0, bro.text, bro.name]); if (sig === panelSig) return; panelSig = sig;
+  $('panelT').textContent = bro.name; $('panelI').src = ICON.bro; $('panelS').textContent = bro.mode === 'fetch' ? 'Out looking for a rock' : bro.calm ? 'Thinking clearly. It will not last.' : bro.loan ? `Has your ${TOOLS[bro.loan].name}` : bro.quiet > 0 ? 'Chewing. Enjoy the quiet.' : bro.mode === 'wait' ? 'Waiting by the ship, for now' : 'Eight years old. Full of questions.'; $('panelS').className = bro.loan ? 'bad' : bro.quiet > 0 ? 'good' : '';
   const out = [], foot = []; if (bro.text) out.push(el('p', '', `\u201c${bro.text}\u201d`));
   if (bro.asking) foot.push(btn('Fine, be careful', () => bro.answer(true), true), btn('No', () => bro.answer(false)));
   else if (bro.loan) foot.push(btn('Give it back', () => { bro.giveBack(true); closePanel(); lock(); }, true));
-  else { foot.push(btn('Because I said so', () => bro.why()), btn('Ask Uncle Sam', () => bro.why())); }
+  else if (bro.mode === 'fetch') foot.push(btn('Come back', () => bro.come(), true));
+  else foot.push(btn('Go find rocks', () => { bro.rocks(); sound.pop(); closePanel(); lock(); }, true), btn('Because I said so', () => bro.why()));
+  if (!bro.asking) foot.push(btn('Yell at him', () => yell()));
   if (!bro.loan) { const b = btn(G.inv.fiber ? 'Give him a snack (1 fiber)' : 'Snack (needs fiber)', () => { G.inv.fiber--; packDirty = true; bro.snack(); sound.good(); }); b.disabled = !G.inv.fiber || bro.quiet > 0; foot.push(b); foot.push(bro.mode === 'wait' ? btn('Come with me', () => bro.come()) : btn('Wait by the ship', () => { bro.hold(); closePanel(); lock(); })); }
-  if (!bro.loan) out.push(el('p', 'quiet', 'A snack buys about a minute of silence. Cut down plants for fiber.')); $('panelBody').replaceChildren(...out); $('panelF').replaceChildren(...foot);
+  if (!bro.loan) out.push(el('p', 'quiet', 'A snack buys about a minute of silence. Cut down plants for fiber. Yell a few times and he may start making sense.')); $('panelBody').replaceChildren(...out); $('panelF').replaceChildren(...foot);
 }
 function fillPanel() {
   if (panelFor === broEnt) return fillBro();
@@ -521,10 +581,10 @@ function fillPanel() {
 }
 
 // ---- Settings, kept apart from the saved game ------------------------------------------------------
-const SET = { q: 'auto', look: 100, sound: true };
+const SET = { q: 'auto', look: 100, sound: true, night: true };
 function applySettings() {
   R.post = SET.q !== 'light'; R.shadows = SET.q !== 'light'; R.scale = SET.q === 'light' ? .75 : 1; R.coverR = SET.q === 'light' ? 26 : touch && SET.q !== 'high' ? 42 : 50; slow = .016; sound.set(SET.sound);
-  document.querySelectorAll('#sQ button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.q === SET.q))); $('sLook').value = SET.look; $('sSound').checked = SET.sound; $('sBro').checked = bro.on; $('sName').value = bro.name; $('broRow').hidden = !bro.on;
+  document.querySelectorAll('#sQ button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.q === SET.q))); $('sLook').value = SET.look; $('sSound').checked = SET.sound; $('sNight').checked = SET.night; $('sBro').checked = bro.on; $('sName').value = bro.name; $('broRow').hidden = !bro.on;
   try { localStorage.setItem('overburden-set', JSON.stringify(SET)); } catch { /* fine without */ }
 }
 function openMenu() { applySettingsView(); $('menu').hidden = $('shade').hidden = false; act.dig = false; save(); }
@@ -533,24 +593,24 @@ function closeMenu() { $('menu').hidden = $('shade').hidden = true; delete $('mN
 
 // ---- Controls ----------------------------------------------------------------------------------
 let noLock = false;
-function lock(soft) { if (touch || noLock || G.mode !== 'walk' || panelFor || cine) return; try { const p = $('c').requestPointerLock?.(); p?.catch?.(() => { if (!soft) { noLock = true; toast('Drag to look. Hold G to dig, press B to build.', true); } }); } catch { noLock = true; } }
+function lock(soft) { if (touch || noLock || G.mode !== 'walk' || panelFor || cine) return; try { const p = $('c').requestPointerLock?.(); p?.catch?.(() => { if (!soft) { noLock = true; toast(`Drag to look. Hold ${keyName('dig')} to dig, press ${keyName('build')} to build.`, true); } }); } catch { noLock = true; } }
 function setupInput() {
   const c = $('c');
   addEventListener('keydown', e => {
-    if (G.mode === 'title' || /^(INPUT|SELECT)$/.test(e.target.tagName)) return; if (!$('menu').hidden) { if (e.code === 'Escape' || e.code === 'KeyM') closeMenu(); return; }
-    if (bro.asking && (e.code === 'KeyY' || e.code === 'KeyN')) { bro.answer(e.code === 'KeyY'); return; } if (e.code === 'KeyM') { if (document.pointerLockElement) document.exitPointerLock(); openMenu(); return; }
+    if (G.mode === 'title' || /^(INPUT|SELECT)$/.test(e.target.tagName)) return; if (!$('menu').hidden) { if (e.code === 'Escape' || e.code === CTRL.menu) closeMenu(); return; }
+    if (bro.asking && (e.code === CTRL.yes || e.code === CTRL.no)) { bro.answer(e.code === CTRL.yes); return; } if (e.code === CTRL.menu) { if (document.pointerLockElement) document.exitPointerLock(); openMenu(); return; }
     if (e.repeat) { if (['Space', 'Tab'].includes(e.code)) e.preventDefault(); return; }
     keys[e.code] = true; if (['Space', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
-    if (e.code === 'KeyV' || e.code === 'Tab') toggleDrone();
-    if (e.code === 'KeyF') doScan(); if (e.code === 'KeyR') rotate(); if (e.code === 'KeyG') act.dig = true; if (e.code === 'KeyB') placeLook();
-    if (e.code === 'KeyE') { if (panelFor) { closePanel(); lock(); } else { const h = G.mode === 'drone' ? hover : broLook || look; if (h?.e) openPanel(h.e); } }
-    if (e.code === 'Escape' || e.code === 'KeyQ') { if (panelFor) closePanel(); else if (G.tool) { G.tool = null; paint = null; syncUI(); } }
+    if (e.code === CTRL.drone || e.code === 'Tab') toggleDrone(); if (e.code === CTRL.yell && !e.repeat) yell(); if (e.code === CTRL.rocks && !e.repeat) sendForRocks();
+    if (e.code === CTRL.scan) doScan(); if (e.code === CTRL.turn) rotate(); if (e.code === CTRL.dig) act.dig = true; if (e.code === CTRL.build) placeLook();
+    if (e.code === CTRL.use) { if (panelFor) { closePanel(); lock(); } else { const h = G.mode === 'drone' ? hover : broLook || look; if (h?.e) openPanel(h.e); } }
+    if (e.code === 'Escape' || e.code === CTRL.back) { if (panelFor) closePanel(); else if (G.tool) { G.tool = null; paint = null; syncUI(); } }
     if (/^Digit\d$/.test(e.code)) { const b = document.querySelectorAll('#hot button')[(+e.code[5] + 9) % 10]; if (b) choose(b.dataset.t); }
   });
-  addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyG') { act.dig = false; act.warned = 0; } });
+  addEventListener('keyup', e => { keys[e.code] = false; if (e.code === CTRL.dig) { act.dig = false; act.warned = 0; } });
   // Esc frees the mouse, so treat that as pause.
   document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && G.mode === 'walk' && !panelFor && !cine && document.hasFocus()) { if ($('menu').hidden) openMenu(); } });
-  document.addEventListener('pointerlockerror', () => { if (!noLock) { noLock = true; toast('Drag to look. Hold G to dig, press B to build.', true); } });
+  document.addEventListener('pointerlockerror', () => { if (!noLock) { noLock = true; toast(`Drag to look. Hold ${keyName('dig')} to dig, press ${keyName('build')} to build.`, true); } });
   addEventListener('blur', () => { for (const k in keys) keys[k] = false; act.dig = act.jump = false; });
   c.addEventListener('contextmenu', e => e.preventDefault());
   const ptr = new Map(); let pinch = null;
@@ -600,6 +660,8 @@ function setupInput() {
   $('bDrone').onclick = toggleDrone; $('bScan').onclick = doScan; $('panelX').onclick = () => { closePanel(); lock(); };
   $('bMenu').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); openMenu(); }; $('mBack').onclick = $('shade').onclick = closeMenu;
   $('sQ').onclick = e => { const q = e.target.dataset?.q; if (q) { SET.q = q; applySettings(); } }; $('sLook').oninput = e => { SET.look = +e.target.value; applySettings(); }; $('sSound').onchange = e => { SET.sound = e.target.checked; applySettings(); };
+  $('sNight').onchange = e => { SET.night = e.target.checked; applySettings(); if (!SET.night && raid.al && !raid.duty) raid.leave(); };
+  $('duty').onclick = () => yell();
   $('sBro').onchange = e => { bro.on = e.target.checked; if (bro.on) { bro.reset(wrap(P.x - 1.5), P.y + .1, wrap(P.z + 1)); bro.fly = 1; } else { bro.loan = bro.asking = null; bro.text = ''; } $('broRow').hidden = !bro.on; syncUI(); save(); };
   $('sName').oninput = e => { bro.name = e.target.value.trim() || 'Tater'; }; $('sName').onchange = () => save();
   $('mNew').onclick = () => { if ($('mNew').dataset.sure) { newGame(); buildHotbar(); G.mode = 'walk'; G.m = 0; G.tool = null; syncUI(); closeMenu(); } else { $('mNew').dataset.sure = 1; $('mNew').textContent = 'Erase this game? Press again'; } };
@@ -610,11 +672,11 @@ function limitDrone() { const l = Math.hypot(D.x, D.z); if (l > RANGE) { D.x *= 
 
 // ---- Frame -------------------------------------------------------------------------------------
 function wish() {
-  const x = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0) + stick.x, y = (keys.KeyS || keys.ArrowDown ? 1 : 0) - (keys.KeyW || keys.ArrowUp ? 1 : 0) + stick.y;
+  const on = (a, b) => keys[CTRL[a]] || keys[b] ? 1 : 0, x = on('right', 'ArrowRight') - on('left', 'ArrowLeft') + stick.x, y = on('down', 'ArrowDown') - on('up', 'ArrowUp') + stick.y;
   const l = Math.max(1, Math.hypot(x, y)); return [x / l, y / l];
 }
 function update(dt) {
-  G.t += dt; if (G.mode === 'title') { updateLife(dt); updateCamera(dt); return; }
+  G.t += dt; if (G.mode === 'title') { poseTitle(dt); updateLife(dt); updateCamera(dt); return; }
   if (!cine || cine.k !== 'hold') G.tod = (G.tod + dt / DAY) % 1;
   for (let r = dt; r > 0; r -= 1 / 30) sim.step(Math.min(r, 1 / 30));
   if (!cine) {
@@ -627,8 +689,8 @@ function update(dt) {
       toast(`Supply drop: ${list(sum)}`, true); sound.good(); const L = world.landing; burst(L.x + .5, L.y + 5, L.z + .5, [1, .8, .4], 26);
     }
   }
-  if (!cine) { bro.update(dt); for (const o of hoppers) if (o.go && Math.hypot(delta(o.x - bro.x), delta(o.z - bro.z)) < 5) { bro.notice('hopper', .01, 120); break; } }
-  updateLife(dt); updateCamera(dt);
+  if (!cine) { raid.update(dt); bro.update(dt); for (const o of hoppers) if (o.go && Math.hypot(delta(o.x - bro.x), delta(o.z - bro.z)) < 5) { bro.notice('hopper', .01, 120); break; } }
+  updateLife(dt); updateCamera(dt); poseSam(dt);
   look = G.mode === 'walk' && !cine ? pick(cam.f, REACH) : null; broLook = G.mode === 'walk' && !cine ? pickBro(cam.f, 4.2) : null; if (broLook && look && look.t < broLook.t) broLook = null;
   updateDig(dt);
   if (scan) { scan.r += dt * 21; if (scan.r > 66) { scan.life -= dt * .06; if (scan.life <= 0) scan = null; } }
@@ -636,7 +698,7 @@ function update(dt) {
   for (const p of puffs) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy *= 1 - dt * .4; } puffs = puffs.filter(p => p.t < p.life);
   if ((smokeT -= dt) < 0) { smokeT = .22; for (const e of sim.list) { if (!e.on || puffs.length > 80 || Math.hypot(delta(e.x - cam.C[0]), delta(e.z - cam.C[2])) > 36) continue; const c = Math.cos(e.d * HALF), q = Math.sin(e.d * HALF);
     if (e.t === 'smelter' && Math.random() < .7) puff(e.x + .5 - .22 * c + .18 * q, e.y + 1.6, e.z + .5 - .22 * q - .18 * c, .26, 2.6, .42, [.5, .47, .5], .25, .85, .1); else if (e.t === 'drill' && Math.random() < .45) puff(e.x + .5 + (Math.random() - .5) * .7, e.y + .1, e.z + .5 + (Math.random() - .5) * .7, .2, 1.1, .3, [.62, .52, .5], 0, .35); else if (e.t === 'assembler' && Math.random() < .3) spark(e.x + .5, e.y + .62, e.z + .5, [1, .85, .4], .9, .035); } }
-  refreshHud(dt); drawSay();
+  refreshHud(dt); drawSay(); drawDuty();
 }
 function takeRelic(r) {
   r.got = true; bro.seen.relic = -99; setTimeout(() => bro.notice('relic', 1, 5), 900); sound.relic(); burst(r.x, r.y + 1.2, r.z, [.75, .4, 1], 40);
@@ -668,11 +730,13 @@ function frameState() {
   const cover = G.mode === 'walk' && !cine ? 1 - world.light(Math.floor(P.x), Math.floor(P.y + 1.5), Math.floor(P.z)) / 15 : 0, torch = Math.max(night * .75, cover);
   cam.torch = (cam.torch || 0) + (torch - (cam.torch || 0)) * .06;
   if (G.mode === 'walk' && !cine && cam.torch > .05) { PL.set([cam.eye[0] + cam.f[0] * 1.2, cam.eye[1] + cam.f[1] * 1.2 + .3, cam.eye[2] + cam.f[2] * 1.2, 17], 0); PLC.set([1.25, 1.12, .9].map(v => v * cam.torch), 0); n = 1; }
+  const spot = (x, y, z, rad, c) => { if (n < 8) { PL.set([delta(x - cam.C[0]), y, delta(z - cam.C[2]), rad], n * 4); PLC.set(c, n * 3); n++; } };
+  if (!cine && raid.al) spot(raid.al.x, raid.al.y + 3.4, raid.al.z, 10, [.35, .75, .95].map(v => v * night)); if (!cine && raid.duty) spot(raid.duty.x + Math.cos(raid.duty.a + 1.2) * 2.4, raid.duty.y + 3, raid.duty.z + Math.sin(raid.duty.a + 1.2) * 2.4, 11, [1.35, .95, .5].map(v => v * Math.max(night, .2)));
   for (const l of lights) { if (n > 7) break; PL.set([delta(l[0] - cam.C[0]), l[1], delta(l[2] - cam.C[2]), l[3]], n * 4); PLC.set(l[4].map(v => v * glowK), n * 3); n++; }
   const m = cine ? .4 : G.m;
   return { t: G.t, eye: cam.eye, f: cam.f, u: cam.u, C: cam.C, fov: cam.fov, bend: cam.bend, light: up ? sun : norm([-sun[0], -sun[1], .42]), sunC, ambS, ambG, hor, zen, night,
     glow: up ? mix([1, .42, .14], [.55, .46, .34], sstep(.05, .5, sy)).map(v => v * sstep(-.02, .08, sy)) : [.05, .07, .13], fog: [26 + 8 * m, 60], shOn: Math.abs(sy) > .03, shExt: 34 + 8 * m, shY: cine ? world.landing.y : mix([P.y], [D.y], G.m)[0],
-    giant: [-.62, .42, -.72], giantC: p.giant, cloud: mix(nh, mix(hor, [1, 1, 1], .55), day), beltV: G.perks.has('belts') ? 5.8 : 3.6,
+    giant: [-.62, .42, -.72], giantC: p.giant, cloud: mix(nh.map(v => v * 1.4), mix(p.cloud, hor, low * .6), day), beltV: G.perks.has('belts') ? 5.8 : 3.6,
     grid: G.mode === 'drone' && G.tool ? G.m : 0, cut: cine ? 0 : G.m, sel: selGlow, scan: scan ? [delta(scan.x - cam.C[0]), scan.r, delta(scan.z - cam.C[2]), scan.life] : [0, 0, 0, 0], nPL: n, PL, PLC,
     shade: .6 * day * (up ? 1 : .3), ridge: p.rock.map((v, i) => v * (ambS[i] * .8 + sunC[i] * .2) + hor[i] * .1), aur: p.cap,
     tool: G.mode === 'walk' && G.m < .05 && !cine && !bro.lent('digger') ? { x: Math.sin(P.bob) * .012 * P.walk, y: -Math.abs(Math.cos(P.bob)) * .014 * P.walk + (digging ? Math.sin(G.t * 60) * .004 : 0), z: digging ? .03 : 0, on: digging ? 1 : .2 } : null };
@@ -707,9 +771,9 @@ function drawThings() {
   }
   const night = clamp(1 - sim.sunlight * 1.4, 0, 1);
   for (const l of lights) if (l.d < 55 && l[3] > 10) { const p = [delta(l[0] - cam.C[0]), l[1], delta(l[2] - cam.C[2])]; R.beam(p, p, 1.9, [.5, .36, .2].map(v => v * (.15 + night))); }
-  drawBro();
+  drawBro(); drawNight();
   for (const p of puffs) { const q = p.t / p.life; R.put('puff', p.x, p.y, p.z, p.x * 9 + q, 0, p.s * (1 + q * 2.6), .05, 0, ...p.c, p.a * Math.sin(Math.min(1, q * 1.15 + .12) * Math.PI) ** .8, true); }
-  if (G.m > .02 && !cine) R.put('suit', P.x, P.y + P.lift, P.z, P.yaw - HALF, P.walk);
+  if (G.m > .02 && !cine) R.put('sam', P.x, samRig.y * SAM, P.z, P.yaw - HALF, 0, SAM);
   for (const p of parts) R.put('pebble', p.x, p.y, p.z, p.t * 9, 0, p.s * 2.6 * Math.min(1, p.t * 3), .12, 0, ...p.c);
 
   selGlow = null;
@@ -745,17 +809,19 @@ function begin() { G.mode = 'walk'; cine = null; G.m = 0; $('title').hidden = tr
 function boot() {
   try { R = new Renderer($('c')); } catch (e) { $('fail').hidden = false; $('fail').textContent = 'This game needs WebGL 2, which this browser has turned off or does not support.'; console.error(e); return; }
   const shapes = Object.keys(ITEMS).map(k => ({ key: k, model: ITEMS[k].shape, h: { chunk: .26, shard: .34, ingot: .12, plate: .08, chip: .08, cell: .24 }[ITEMS[k].shape], tint: rgb(ITEMS[k].color), zoom: ITEMS[k].shape === 'shard' ? .3 : .27 }));
-  ICON = R.icons([...shapes, { key: 'ship', model: 'ship', h: 8, zoom: 6.4 }, { key: 'relic', model: 'relic', h: 2, zoom: 1.35 }, { key: 'bro', model: 'bro', h: 1.96, zoom: .56, face: true }, { key: 'dig', model: 'tool', h: .1, zoom: .56 }, ...Object.keys(BUILD).map(k => BUILD[k].block ? { key: k === 'rock' ? 'rockB' : k, model: k === 'rock' ? 'boulder' : 'cube', h: k === 'rock' ? .8 : 0, tint: rgb({ lamp: '#ffd98a', panel: '#f1efe8', rock: '#a08fa8' }[k]), zoom: 1.05 } : { key: k, model: k, h: k === 'wind' ? 3.6 : k === 'belt' ? .2 : 1, zoom: k === 'wind' ? 3 : 1.12 })]);
+  raid.ar.update(.01, { x: 0, y: 0, z: 0, a: 0, v: 0, pose: 'walk' }); raid.br.update(.01, { x: 0, y: 0, z: 0, a: 0, v: 0, ground: true, floor: () => 0, pose: 'rest', look: [1, 0, 0] }); R.models.alien.bones = raid.ar.m; R.models.beast.bones = raid.br.m;
+  ICON = R.icons([...shapes, { key: 'ship', model: 'ship', h: 8, zoom: 6.4 }, { key: 'relic', model: 'relic', h: 2, zoom: 1.35 }, { key: 'bro', model: 'bro', h: 1.96, zoom: .56, face: true }, { key: 'alien', model: 'alien', h: 1.7, zoom: 1.2, face: true }, { key: 'beast', model: 'beast', h: 2.1, zoom: .5, face: true }, { key: 'dig', model: 'tool', h: .1, zoom: .56 }, ...Object.keys(BUILD).map(k => BUILD[k].block ? { key: k === 'rock' ? 'rockB' : k, model: k === 'rock' ? 'boulder' : 'cube', h: k === 'rock' ? .8 : 0, tint: rgb({ lamp: '#ffd98a', panel: '#f1efe8', rock: '#a08fa8' }[k]), zoom: 1.05 } : { key: k, model: k, h: k === 'wind' ? 3.6 : k === 'belt' ? .2 : 1, zoom: k === 'wind' ? 3 : 1.12 })]);
   const s = readSave();
   if (s) { try { loadGame(s); $('go').textContent = `Continue on ${world.name}`; $('fresh').hidden = false; } catch (e) { console.warn(e); newGame(); } } else newGame();
   $('sayFace').src = ICON.bro; try { Object.assign(SET, JSON.parse(localStorage.getItem('overburden-set')) || {}); } catch { /* defaults */ } applySettings();
   G.titleTod = G.tod; cine = { k: 'title', t: 0 };
   setupInput();
   $('go').onclick = begin; $('fresh').onclick = () => { newGame(); begin(); };
+  document.querySelectorAll('[data-k]').forEach(k => { k.textContent = keyName(k.dataset.k); }); $('kMove').textContent = ['up', 'left', 'down', 'right'].map(keyName).join('');
   $('keys').hidden = touch; $('taps').hidden = !touch;
   $('go').disabled = false; syncUI();
   $('c').addEventListener('webglcontextlost', e => { e.preventDefault(); save(); }); $('c').addEventListener('webglcontextrestored', () => location.reload());
-  Object.assign(window, { __g: { G, P, D, R, get sim() { return sim; }, get world() { return world; }, update, render, begin, toggleDrone, tryPlace, doScan, openPanel, launch, choose, give, need, pick, screenRay, project, get cine() { return cine; }, set hover(h) { hover = h; }, syncUI, takeRelic, paintStart, paintMove, setPaint(v) { paint = v; }, bro, broEnt, SET, applySettings, get puffs() { return puffs; } } });
+  Object.assign(window, { __g: { G, P, D, R, get sim() { return sim; }, get world() { return world; }, update, render, begin, toggleDrone, tryPlace, doScan, openPanel, launch, choose, give, need, pick, screenRay, project, get cine() { return cine; }, set hover(h) { hover = h; }, syncUI, takeRelic, paintStart, paintMove, setPaint(v) { paint = v; }, bro, night: raid, broEnt, SET, applySettings, get puffs() { return puffs; } } });
   requestAnimationFrame(t => { last = t; frame(t); });
 }
 boot();

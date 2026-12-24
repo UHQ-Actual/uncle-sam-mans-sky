@@ -145,7 +145,8 @@ export class Sim {
 
     let gen = SHIP_POWER, use = 0;
     for (const e of this.list) {
-      if (e.t === 'solar') { e.on = this.sunlight > .05; gen += 6 * this.w.sun * this.sunlight; }
+      if (e.gum > 0 && (e.t === 'solar' || e.t === 'wind')) e.on = false;
+      else if (e.t === 'solar') { e.on = this.sunlight > .05; gen += 6 * this.w.sun * this.sunlight; }
       else if (e.t === 'wind') { e.on = true; gen += this.windAt(e.y); }
       else if (e.on && BUILD[e.t].power) use += BUILD[e.t].power;
     }
@@ -153,6 +154,7 @@ export class Sim {
     const work = dt * boost * this.ratio;
 
     for (const e of this.list) {
+      if (e.gum > 0) { e.gum -= dt; e.on = false; e.why = 'Covered in alien goo'; if (e.gum > 0) continue; delete e.gum; e.why = ''; }
       switch (e.t) {
         case 'belt': {
           const it = e.items; if (!it.length) break;

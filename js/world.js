@@ -59,14 +59,24 @@ function makeNoise(rand) {
   };
 }
 
-// Hand-picked palettes. Colours are sRGB hex, converted to linear in the renderer.
+// Hand-picked palettes. Colours are sRGB hex, converted to linear in the renderer. leaf and leaf2 are the
+// two leaf colours, bloom the flowers, moss: 1 grows grass on top of the standing stones.
 export const PALETTES = [
-  { key: 'moss', top: '#38b79c', soil: '#93574f', rock: '#87748f', deep: '#544863', sand: '#f3d6a2', liq: '#ff8566', stalk: '#f3e4cf', cap: '#ff4f78', zen: '#3f74d8', hor: '#ffcfa3', giant: '#f08a6a' },
-  { key: 'ochre', top: '#eaa23c', soil: '#b8562f', rock: '#a0524a', deep: '#5d3348', sand: '#f7dca0', liq: '#3fd0c4', stalk: '#5a3a5e', cap: '#46d6b5', zen: '#7a55c8', hor: '#ffc0a0', giant: '#7fd0d8' },
-  { key: 'frost', top: '#e8f2fb', soil: '#8fb0dc', rock: '#6f8fc4', deep: '#3d4f86', sand: '#cfe0f2', liq: '#25d9c2', stalk: '#33407a', cap: '#ff8ab5', zen: '#3352b8', hor: '#f9bcd6', giant: '#f4d9a0' },
-  { key: 'crimson', top: '#d83a4c', soil: '#6d3b46', rock: '#5f6f72', deep: '#384448', sand: '#e9cfae', liq: '#e8f07a', stalk: '#efe6d4', cap: '#ffd23f', zen: '#3f9f98', hor: '#e8f4c8', giant: '#c95d86' },
-  { key: 'lilac', top: '#b48be8', soil: '#6e5aa0', rock: '#8d8aa8', deep: '#4b4a68', sand: '#ffe9b8', liq: '#4aa3ff', stalk: '#3f7a62', cap: '#ff9d3c', zen: '#e8955a', hor: '#fff0b0', giant: '#5f8fd8' },
-  { key: 'basalt', top: '#4d5a55', soil: '#3f3c44', rock: '#4a4650', deep: '#2f2c36', sand: '#8d8378', liq: '#ff6a2a', stalk: '#d9d2c0', cap: '#b6f04a', zen: '#93465f', hor: '#ffab6e', giant: '#e8d6c0' },
+  { key: 'meadow', grass: 'green', top: '#56b32a', soil: '#8d5f45', rock: '#8c8296', deep: '#4c4560', sand: '#f4dfa6', liq: '#25b8e6', stalk: '#a34f52', cap: '#4fb52f', leaf2: '#c6d62c', bloom: '#ff9a2b', zen: '#1f86e6', hor: '#c4ebff', giant: '#a9d3f2', cloud: '#ffffff', moss: 1 },
+  { key: 'coral', grass: 'teal', top: '#12a58c', soil: '#8b4a63', rock: '#ee7d5c', deep: '#7a3550', sand: '#ffe6b0', liq: '#3f8cf2', stalk: '#fbe6cc', cap: '#ffcf3a', leaf2: '#ff6d92', bloom: '#ff6d92', zen: '#2f74e8', hor: '#ffe3cc', giant: '#ff9f8a', cloud: '#fff0e2' },
+  { key: 'harvest', grass: 'orange', top: '#ec9d22', soil: '#b9442c', rock: '#a294aa', deep: '#643a50', sand: '#ffe3a4', liq: '#2fb4ea', stalk: '#8c4152', cap: '#ff932a', leaf2: '#ea4560', bloom: '#fff3d0', zen: '#2a90ee', hor: '#d3eeff', giant: '#ffd0a6', cloud: '#ffffff' },
+  { key: 'ember', grass: 'purple', top: '#7a3fb0', soil: '#432a56', rock: '#5a4f72', deep: '#30283f', sand: '#c8a08c', liq: '#ff6d2a', stalk: '#e8d6c4', cap: '#ff7a2c', leaf2: '#ffc83c', bloom: '#ffc83c', zen: '#b8407c', hor: '#ffb46a', giant: '#f6dcb8', cloud: '#ffb894' },
+  { key: 'frost', grass: 'white', top: '#c4dcf4', soil: '#8fb2e6', rock: '#7a90e8', deep: '#454f9c', sand: '#d8e8fa', liq: '#1fd6c4', stalk: '#51479a', cap: '#ff7cba', leaf2: '#ffc0dc', bloom: '#ffd23f', zen: '#3f78ea', hor: '#ffd3ea', giant: '#ffe0a8', cloud: '#ffffff', moss: 1 },
+  { key: 'sapphire', grass: 'blue', top: '#1a52cc', soil: '#27367c', rock: '#f2a81d', deep: '#a55f1e', sand: '#ffd98c', liq: '#4fe0ea', stalk: '#7c2ba0', cap: '#e63c92', leaf2: '#ff8c2e', bloom: '#ff7c30', zen: '#6b479f', hor: '#ffbea6', giant: '#ffce9c', cloud: '#ffcfae' },
+];
+
+// Standing stones: a few shapes, each a handful of leaning blocks. [x, z, width, depth, height, turn, lean x, lean z].
+// The same numbers build the model and decide which cells are solid.
+export const STONES = [
+  [[0, 0, 2.5, 1.7, 6.2, .12, .1, .03], [-1.7, .5, 1.7, 1.5, 3.7, -.2, -.05, .06], [1.5, .9, 1.4, 1.3, 1.9, .5, .1, 0]],
+  [[0, 0, 3.1, 2, 2.9, .1, .04, 0], [1.6, 1.1, 1.8, 1.6, 1.7, -.4, .1, .1], [-1.8, -.7, 1.5, 1.4, 1.5, .3, -.1, 0]],
+  [[-.6, 0, 2, 1.8, 7.6, 0, -.04, .02], [1.1, .4, 1.7, 1.5, 5.1, .25, .09, .04], [.2, -1.6, 1.6, 1.2, 2.4, -.15, 0, -.1]],
+  [[0, 0, 2.7, 1.5, 5.2, -.1, .3, 0], [-1.5, .9, 1.9, 1.5, 2.2, .35, -.06, .1], [-1.3, -1.1, 1.2, 1.1, 1.3, .1, 0, 0]],
 ];
 
 const STYLES = ['hills', 'mesas', 'spires', 'craters'];
@@ -81,8 +91,9 @@ function planetName(r) {
 }
 
 export class World {
-  constructor(seed, n) {
-    this.seed = seed; this.n = n;
+  // stones: false for games saved before there were any, so nothing appears inside an old factory.
+  constructor(seed, n, stones = true) {
+    this.seed = seed; this.n = n; this.stones = stones;
     this.blocks = new Uint8Array(W * W * H);
     this.top = new Uint8Array(W * W);      // highest ground block in each column
     this.hy = new Uint8Array(W * W);       // natural surface block, and how far the true surface sits from its top
@@ -92,6 +103,7 @@ export class World {
     this.trees = []; this.treeAt = new Map();
     this.ore = new Map();                  // idx -> units left, only for ore a drill has started on
     this.edits = new Map();                // idx -> block id, everything changed since generation
+    this.rev = 0; this.cc = new Map(); this.ccRev = -1;  // corner cache for drawn()
     this.dirty = new Set();
     this.generate();
   }
@@ -114,6 +126,7 @@ export class World {
   }
   setPin(x, y, z, v) { this.pin[idx(x, y, z)] = v; this.touch(x & 127, z & 127); }
   touch(x, z) { // smoothing and shading reach a few blocks, so neighbours may need a new mesh too
+    this.rev++;
     const cx = x >> 4, cz = z >> 4;
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
       const nx = (x & 15) + a * 3, nz = (z & 15) + b * 3, ox = nx < 0 ? -1 : nx > 15 ? 1 : 0, oz = nz < 0 ? -1 : nz > 15 ? 1 : 0;
@@ -161,6 +174,28 @@ export class World {
     if (!ground(b) || made(b)) return 0;
     const c = this.corner.bind(this); c(x, Y, z, T3); const a = T3[1]; c(x + 1, Y, z, T3); const d = T3[1]; c(x, Y, z + 1, T3); const e = T3[1]; c(x + 1, Y, z + 1, T3);
     return (a * (1 - u) + d * u) * (1 - v) + (e * (1 - u) + T3[1] * u) * v;
+  }
+
+  // Exact height of the drawn ground at a point, as the closest upward-facing triangle to py. Null if there
+  // is none within reach. Walks the same faces, corners and diagonals that meshChunk draws.
+  drawn(px, py, pz, up = 1.3, down = 2.2) {
+    if (this.ccRev !== this.rev || this.cc.size > 6000) { this.cc.clear(); this.ccRev = this.rev; }
+    const X = Math.floor(px), Z = Math.floor(pz), corner = (x, y, z) => { const k = (x & 127) | ((z & 127) << 7) | (y << 14); let c = this.cc.get(k); if (!c) { c = [0, 0, 0]; this.corner(x, y, z, c); this.cc.set(k, c); } return c; };
+    let best = null, bd = 99; const V = DV;
+    for (let z = Z - 1; z <= Z + 1; z++) for (let x = X - 1; x <= X + 1; x++) for (let y = Math.max(0, Math.floor(py - down) - 1); y <= Math.floor(py + up); y++) {
+      const id = this.get(x, y, z); if (!ground(id)) continue; const hard = made(id);
+      for (const F of FACES) {
+        if (F.a === 1 && F.s < 0 || ground(this.get(x + F.n[0], y + F.n[1], z + F.n[2]))) continue; const o1 = F.s > 0 ? 1 : 0; if (hard && F.a !== 1) continue;
+        for (let c = 0; c < 4; c++) { const ax = x + (F.a === 0 ? o1 : 0) + F.u[0] * CU[c] + F.v[0] * CV[c], ay = y + (F.a === 1 ? o1 : 0) + F.u[1] * CU[c] + F.v[1] * CV[c], az = z + (F.a === 2 ? o1 : 0) + F.u[2] * CU[c] + F.v[2] * CV[c], p = V[c]; p[0] = ax - px; p[1] = ay; p[2] = az - pz; if (!hard) { const d = corner(ax, ay, az); p[0] += d[0]; p[1] += d[1]; p[2] += d[2]; } }
+        const d2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2, rot = !hard && d2(V[0], V[2]) > d2(V[1], V[3]) + .001 ? 1 : 0;
+        for (let t = 0; t < 2; t++) {
+          const a = V[rot], b = V[(rot + 1 + t) & 3], c = V[(rot + 2 + t) & 3], D = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]); if (Math.abs(D) < 1e-6) continue;
+          const l0 = ((c[2] - b[2]) * c[0] + (b[0] - c[0]) * c[2]) / D, l1 = ((a[2] - c[2]) * c[0] + (c[0] - a[0]) * c[2]) / D * 1, l2 = 1 - l0 - l1, e = -1e-4; if (l0 < e || l1 < e || l2 < e) continue;
+          const h = a[1] * l0 + b[1] * l1 + c[1] * l2; if (h > py + up || h < py - down) continue; const q = Math.abs(h - py); if (q < bd) { bd = q; best = h; }
+        }
+      }
+    }
+    return best;
   }
 
   fixTop(x, z) {
@@ -329,9 +364,27 @@ export class World {
       for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) this.mod[((x + i) & 127) | (((z + j) & 127) << 7)] = 1;
     }
     for (const t of this.trees) if (!flora(b[t.cells[0]])) t.dead = true;
+    if (this.stones) this.raiseStones();
     for (let z = 0; z < W; z++) for (let x = 0; x < W; x++) this.fixTop(x, z);
     this.edits.clear();
     for (let i = 0; i < NC * NC; i++) this.dirty.add(i);
+  }
+
+  // Stones use their own random numbers, so planets keep the same hills and ore they had before.
+  raiseStones() {
+    const r = rng(this.seed ^ 0x5709e5), b = this.blocks, L = 64, done = [];
+    for (let k = 0; k < 260 && done.length < 30; k++) {
+      const x = (r() * W) | 0, z = (r() * W) | 0, kind = (r() * STONES.length) | 0, q = (r() * 4) | 0, y = this.surface(x, z), id = this.get(x, y - 1, z), home = Math.hypot(x - L, z - L);
+      if (home < 21 || y > H - 14 || id !== B.TOP && id !== B.SAND && id !== B.ROCK || this.get(x, y, z) === B.LIQ) continue;
+      if (done.some(d => Math.hypot(delta(d[0] - x), delta(d[1] - z)) < 8) || this.relics.some(d => Math.hypot(delta(d.x - x), delta(d.z - z)) < 9) || this.patches.some(d => Math.hypot(delta(d.x - x), delta(d.z - z)) < d.r + 4)) continue;
+      let lo = 99, hi = 0; for (let i = -2; i <= 2; i += 2) for (let j = -2; j <= 2; j += 2) { const h = this.surface(x + i, z + j); lo = Math.min(lo, h); hi = Math.max(hi, h); } if (hi - lo > 2) continue;
+      const t = { x: x + .5, y: lo, z: z + .5, cells: [], rot: q * Math.PI / 2, s: 1, t: 0, model: 'stone' + kind, rock: true }, c = [1, 0, -1, 0][q], s = [0, 1, 0, -1][q];
+      for (let i = -4; i <= 4; i++) for (let j = -4; j <= 4; j++) for (let h = 0; h < 8; h++) {
+        const u = i * c + j * s, v = -i * s + j * c, y1 = h + .5; if (!STONES[kind].some(([px, pz, w, d, tall, a, lx, lz]) => { const X = u - px - lx * y1, Z = v - pz - lz * y1, ca = Math.cos(a), sa = Math.sin(a); return y1 < tall && Math.abs(X * ca + Z * sa) < w / 2 + .12 && Math.abs(-X * sa + Z * ca) < d / 2 + .12; })) continue;
+        const o = idx(x + i, lo + h, z + j); if (!b[o]) { b[o] = B.CAP; t.cells.push(o); this.treeAt.set(o, t); }
+      }
+      if (t.cells.length) { this.trees.push(t); done.push([x, z]); }
+    }
   }
 
   // Daylight that reaches a cell, 0 to 15. Open sky is 15; under cover it fades with distance to the opening.
@@ -350,7 +403,7 @@ export class World {
   }
 }
 const DX8 = [1, -1, 0, 0, 1, 1, -1, -1], DZ8 = [0, 0, 1, -1, 1, -1, 1, -1];
-const G8 = new Uint8Array(8), T3 = [0, 0, 0];
+const G8 = new Uint8Array(8), T3 = [0, 0, 0], DV = [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]];
 
 // ---- Meshing -------------------------------------------------------------------------------
 // One quad per exposed block face, with its corners moved by World.corner(). 24 bytes a vertex:
@@ -435,15 +488,15 @@ export function meshChunk(w, cx, cz, pal) {
 
 // Grass, flowers, stones and loose ore, scattered the same way every time from the block positions.
 function cover(w, X0, Z0, pal) {
-  const out = { tuft: [], flower: [], pebble: [], crystals: [] }, T = pal.slice(3, 6), C = pal.slice(33, 36), hi = T.map((v, i) => v * [1.25, 1.18, .85][i] + .02);
+  const out = { tuft: [], flower: [], pebble: [], crystals: [] }, T = pal.slice(3, 6), F = pal.slice(54, 57), hi = T.map((v, i) => Math.min(1, v * [1.22, 1.14, .96][i] + .012));
   const add = (k, x, y, z, s, c, em = 0, sink = 0) => out[k].push(x, y + w.lift(x, y, z) - sink, z, hash(x * 91, z * 57, 9) * 6.283 + x * 5, 0, s, em, 0, c[0], c[1], c[2], 1);
   for (let j = 0; j < CH; j++) for (let i = 0; i < CH; i++) {
     const x = X0 + i, z = Z0 + j, t = w.top[(x & 127) | ((z & 127) << 7)], y = t + 1, id = w.get(x, t, z); if (made(id) || w.get(x, y, z) !== 0 && !flora(w.get(x, y, z)) || w.pin[idx(x, y, z)]) continue;
     const at = k => [x + .08 + hash(x, z, k) * .84, z + .08 + hash(x, z, k + 1) * .84];
     if (id === B.TOP) {
-      const d = w.noise(x * 9 / W, 21, z * 9 / W, 9) + .5, c = d > .28 ? 1 + (hash(x, z, 1) * d * 4.6 | 0) : hash(x, z, 1) < .25 ? 1 : 0;
-      for (let k = 0; k < Math.min(4, c); k++) { const [a, b] = at(10 + k * 3), q = hash(x, z, 40 + k); add('tuft', a, y, b, .6 + q * .65 * (.5 + d), T.map((v, i) => v + (hi[i] - v) * q)); }
-      if (w.noise(x * 14 / W, 60, z * 14 / W, 14) > .16 && hash(x, z, 5) < .4) { const [a, b] = at(50); add('flower', a, y, b, .8 + hash(x, z, 52) * .6, C.map(v => v * 1.1 + .05), .05); }
+      const d = w.noise(x * 9 / W, 21, z * 9 / W, 9) + .5, c = d > .2 ? 1 + (hash(x, z, 1) * (d + .25) * 4.2 | 0) : hash(x, z, 1) < .5 ? 1 : 0;
+      for (let k = 0; k < Math.min(4, c); k++) { const [a, b] = at(10 + k * 3), q = hash(x, z, 40 + k); add('tuft', a, y, b, .72 + q * .6 * (.5 + d), T.map((v, i) => v + (hi[i] - v) * q)); }
+      if (hash(x, z, 5) < (w.noise(x * 14 / W, 60, z * 14 / W, 14) > .12 ? .42 : .06)) { const [a, b] = at(50), q = hash(x, z, 53); add('flower', a, y, b, .85 + hash(x, z, 52) * .6, q < .25 ? [1, .95, .88] : F, .04); }
       if (hash(x, z, 6) < .035) { const [a, b] = at(54); add('pebble', a, y, b, .5 + hash(x, z, 56) * .9, [pal[9], pal[10], pal[11]], 0, .05); }
     } else if (id >= B.IRON && id <= B.CRYSTAL) {
       const c = [pal[id * 3], pal[id * 3 + 1], pal[id * 3 + 2]], q = hash(x, z, 7);
