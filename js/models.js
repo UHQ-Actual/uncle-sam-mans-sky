@@ -4,7 +4,8 @@
 //  1 spin on Y and bob   2 turbine blades   3 press up and down   4 belt surface   5 slow float
 //  6 flame   7, 8 legs   9 glow only while working   10, 11 belt surface in a corner
 //  12 sways in the wind and shrinks away with distance (grass)   13 plant: glows at night, dissolves
-//  under the drone   14, 15 wings   16 flag cloth
+//  under the drone   14, 15 wings   16 flag cloth   17, 18 small arms   19 glass   20, 21 arms
+//  22, 23 small legs   24 propeller
 
 const lin = c => { c /= 255; return c <= .04045 ? c / 12.92 : Math.pow((c + .055) / 1.055, 2.4); };
 export const rgb = h => [1, 3, 5].map(i => lin(parseInt(h.slice(i, i + 2), 16)));
@@ -220,7 +221,7 @@ export function buildModels() {
   m = new M();
   m.box(0, .62, 0, .34, .56, .46, WHITE, 0, 0, .08).box(0, .62, 0, .36, .09, .48, FLAG_BLUE, 0, 0, .02).box(-.26, .66, 0, .22, .5, .4, LIGHT, 0, 0, .05).blob(.03, 1.38, 0, .27, 1, SHELL, 0, 0, 16, 8).turn({ x: .12, y: 1.38, z: 0, pts: [[.2, 0], [.19, .1], [.12, .16], [0, .19]], seg: 14, color: '#2c4a8f', axis: 'x', glow: .15 });
   m.star([.182, .98, 0], [1, 0, 0], [0, 1, 0], .1, FLAG_RED); hat(m, 0, 1.6, 0, .2, .46);
-  for (const [z, p] of [[.12, 7], [-.12, 8]]) m.box(0, .1, z, .18, .54, .16, FLAG_RED, p).box(.04, 0, z, .28, .14, .19, DARK, p); for (const s of [1, -1]) m.box(.05, .72, s * .3, .16, .38, .14, WHITE, 0, 0, .04).box(.07, .62, s * .3, .15, .13, .15, FLAG_BLUE, 0, 0, .04).tube(-.32, .72, s * .1, .06, .34, RED);
+  for (const [z, p] of [[.12, 7], [-.12, 8]]) m.box(0, .1, z, .18, .54, .16, FLAG_RED, p).box(.04, 0, z, .28, .14, .19, DARK, p); for (const s of [1, -1]) m.box(.0, .72, s * .3, .16, .4, .14, WHITE, s > 0 ? 20 : 21, 0, .04).box(.0, .62, s * .3, .15, .13, .15, FLAG_BLUE, s > 0 ? 20 : 21, 0, .04).tube(-.32, .72, s * .1, .06, .34, RED);
   o.suit = m.done();
 
   // The hand tool, seen in first person. Points along +X.
@@ -270,6 +271,43 @@ export function buildModels() {
   m.blob(-.3, .44, 0, .09, 1, '#ffffff', 0, .3, 7, 4);
   o.hopper = m.done();
   o.mote = new M().blob(0, 0, 0, .5, 1, '#ffffff', 0, 1.2, 5, 3).done();
+
+  // ---- The little brother --------------------------------------------------------------------------
+  // Eight years old, a fishbowl for a helmet and a propeller beanie he refuses to take off.
+  {
+    const SKIN = '#f2b78f', BLUSH = '#ea8f78', HAIR = '#b5642c', SUIT = '#3d6fe0', PALE = '#fff6ea';
+    m = new M();
+    m.box(0, .32, 0, .3, .36, .36, SUIT, 0, 0, .09).box(.02, .34, 0, .31, .16, .3, '#5b8af0', 0, 0, .05).star([.182, .56, 0], [1, 0, 0], [0, 1, 0], .085, GOLD);
+    for (const z of [.1, -.1]) m.slab(.1, .5, z * 1.15, .16, .17, .05, FLAG_RED).slab(-.14, .5, z * 1.15, .05, .17, .05, FLAG_RED);
+    m.turn({ y: .66, pts: [[.2, 0], [.225, .02], [.225, .06], [.2, .08]], seg: 18, color: LIGHT });
+    // Toy rocket backpack
+    m.turn({ x: -.24, y: .36, pts: [[.07, 0], [.11, .04], [.12, .24], [.09, .36], [0, .44]], seg: 12, color: p => p === 1 ? WHITE : FLAG_RED }); for (const q of [1, -1]) m.box(-.26, .33, q * .13, .07, .13, .05, GOLD, 0, 0, .015);
+    // Face
+    m.blob(0, .94, 0, .225, .98, SKIN, 0, 0, 18, 11); m.blob(.222, .9, 0, .03, .9, BLUSH, 0, 0, 7, 5);
+    for (const z of [1, -1]) {
+      m.blob(0, .92, z * .222, .05, 1.25, SKIN, 0, 0, 7, 5).blob(.16, .965, z * .085, .068, 1.22, '#ffffff', 0, .12, 12, 7).blob(.214, .962, z * .074, .031, 1.3, '#2b2036', 0, 0, 8, 5).blob(.238, .98, z * .066, .01, 1, '#ffffff', 0, 1, 5, 3).blob(.165, .895, z * .125, .035, .6, BLUSH, 0, 0, 7, 4);
+      for (const [y, q] of [[.91, .06], [.925, .09], [.9, .105]]) m.slab(.2, y, z * q, .02, .012, .012, '#c97c54');
+    }
+    // Beanie: four coloured panels, hair escaping underneath, propeller above the glass
+    m.turn({ y: 1.07, pts: [[.215, 0], [.2, .05], [.145, .11], [.06, .145], [0, .15]], seg: 16, color: (p, i) => [FLAG_RED, WHITE, FLAG_BLUE, GOLD][i >> 2 & 3], start: .785 }).turn({ y: 1.05, pts: [[.215, 0], [.226, .015], [.215, .035]], seg: 18, color: WHITE });
+    for (let i = 0; i < 13; i++) { const a = .62 + i * .42; m.blob(Math.cos(a) * .2, 1.03 - (i % 2) * .025, Math.sin(a) * .205, .052, 1, HAIR, 0, 0, 6, 4); } for (const [z, y] of [[-.1, 1.05], [-.03, 1.035], [.05, 1.05], [.12, 1.055]]) m.blob(.192 - Math.abs(z) * .25, y, z, .036, 1.1, HAIR, 0, 0, 6, 4);
+    m.tube(0, 1.18, 0, .012, .24, STEEL).blob(0, 1.43, 0, .03, 1, FLAG_RED, 0, 0, 7, 4); for (const s2 of [1, -1]) m.box(s2 * .11, 1.4, 0, .2, .014, .055, s2 > 0 ? FLAG_RED : GOLD, 24, 0, .006);
+    // Arms and legs. Left boot is always undone.
+    for (const [z, a, l] of [[.215, 17, 22], [-.215, 18, 23]]) {
+      m.box(0, .37, z, .12, .28, .11, WHITE, a, 0, .035); for (const y of [.43, .53]) m.slab(0, y, z, .126, .04, .116, FLAG_RED, a); m.blob(0, .345, z, .066, 1, GOLD, a, 0, 8, 5);
+      m.box(0, .1, z * .42, .14, .26, .14, SUIT, l, 0, .03).box(.04, 0, z * .42, .24, .12, .155, z > 0 ? FLAG_RED : '#e8912e', l, 0, .04).slab(.04, .1, z * .42, .16, .02, .1, WHITE, l);
+    }
+    m.slab(.2, .05, -.02, .16, .012, .012, WHITE, 23).slab(.17, .06, -.15, .14, .012, .012, WHITE, 23);
+    o.bro = m.done();
+    // Mouths, swapped to make him talk
+    // A half moon with a tooth missing. The talking mouth is the same thing, wide open.
+    const mouth = (w, h, y) => { const f = new M(), n = [1, 0, 0], X = z => .222 - z * z * 2.6, P = (z, v, o = 0) => [X(z) + o, v, z], fan = (r, rh, col, o, c = 0) => { for (let i = 0; i < 9; i++) { const a = i / 9 * Math.PI, d = (i + 1) / 9 * Math.PI; for (const p of [P(0, c, o), P(-Math.cos(d) * r, c - Math.sin(d) * rh, o), P(-Math.cos(a) * r, c - Math.sin(a) * rh, o)]) f.vert(p, n, rgb(col), 0, .06); } };
+      fan(w, h, '#74262f', 0, y); fan(w * .55, h * .42, '#ea7480', .004, y - h * .55);
+      for (const [z0, z1] of [[-.6, -.12], [.18, .62]]) { const a = z0 * w, d = z1 * w, t = y - h * .3; for (const p of [P(a, y, .006), P(a, t, .006), P(d, t, .006), P(a, y, .006), P(d, t, .006), P(d, y, .006)]) f.vert(p, n, rgb('#fffaf0'), 0, .15); } return f; };
+    o.broSmile = mouth(.078, .042, .872).done(); o.broTalk = mouth(.066, .078, .882).done();
+    o.broBowl = new M().blob(0, .96, 0, .345, .97, '#ffffff', 19, 0, 24, 14).done();
+  }
+  o.puff = new M().blob(0, 0, 0, .5, .92, '#ffffff', 0, 0, 9, 6).done();
   return o;
 }
 

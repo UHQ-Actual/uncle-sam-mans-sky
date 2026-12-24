@@ -4,6 +4,7 @@ import { Sim, ITEMS, BUILD, RECIPES, PERKS, PERK_ORDER, DIRS } from './sim.js';
 import { Renderer, norm, mix, cross, dot } from './render.js';
 import { rgb } from './models.js';
 import { sound } from './audio.js';
+import { Brother, TOOLS } from './brother.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -23,12 +24,12 @@ const G = {
 const P = { x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, yaw: 0, pitch: -.1, ground: false, fuel: 1, bob: 0, walk: 0, lift: 0 };
 const D = { x: 0, z: 0, y: 0, dist: touch ? 21 : 23 };       // drone offset from the player
 const keys = {}, stick = { x: 0, y: 0 }, act = { dig: false, jump: false, place: false };
-let look = null, hover = null, digging = null, paint = null, parts = [], scan = null, cine = null, panelFor = null, toastT = 0, lights = [], lightT = 0, marks = [], dayName = '';
+let look = null, hover = null, digging = null, paint = null, parts = [], scan = null, cine = null, panelFor = null, toastT = 0, lights = [], lightT = 0, marks = [], dayName = '', broLook = null, puffs = [], smokeT = 0;
 
 const need = () => { const n = G.n; return n === 0 ? { hull: 24, circuit: 16 } : { hull: 10 + 50 * n, circuit: 50 * n, cell: 18 * n - 6 }; };
 const left = k => Math.max(0, (need()[k] || 0) - (G.hold[k] || 0));
 const ready = () => Object.keys(need()).every(k => !left(k));
-const give = (k, n = 1) => { G.inv[k] = (G.inv[k] || 0) + n; packDirty = true; };
+const give = (k, n = 1, quiet) => { G.inv[k] = (G.inv[k] || 0) + n; packDirty = true; if (!quiet) feed(k, n); };
 const afford = c => Object.keys(c).every(k => (G.inv[k] || 0) >= c[k]);
 const pay = c => { for (const k in c) G.inv[k] -= c[k]; packDirty = true; };
 const unlocked = t => !BUILD[t].perk || G.perks.has(BUILD[t].perk);
@@ -39,10 +40,11 @@ function startWorld(seed, n, save) {
   if (save) { for (const [i, b] of save.edits) world.set(i & 127, i >> 14, (i >> 7) & 127, b); world.ore = new Map(save.ore); save.relics.forEach((g, i) => { if (world.relics[i]) world.relics[i].got = g; }); }
   sim = new Sim(world, G.perks);
   if (save) for (const e of save.ents) { const { t, x, y, z, d, ...rest } = e; sim.add(t, x, y, z, d, rest); }
-  sim.onShip = k => { if (left(k)) { G.hold[k] = (G.hold[k] || 0) + 1; packDirty = true; } else give(k); G.flags['ship_' + k] = (G.flags['ship_' + k] || 0) + 1; };
+  sim.onShip = k => { if (left(k)) { G.hold[k] = (G.hold[k] || 0) + 1; packDirty = true; } else give(k, 1, true); G.flags['ship_' + k] = (G.flags['ship_' + k] || 0) + 1; };
   R.setWorld(world); R.remesh(); seedLife();
   const L = world.landing;
   if (save) Object.assign(P, save.p); else Object.assign(P, { x: L.x + 5.5, z: L.z + 7.5, y: L.y + .02, vx: 0, vy: 0, vz: 0, ...FACING });
+  bro.reset(wrap(P.x - 1.6), P.y + .1, wrap(P.z + 1.2)); puffs = [];
   D.x = D.z = 0; D.y = L.y; paint = null; digging = null; scan = null; marks = []; lightT = 0; parts = []; packDirty = true;
 }
 function newGame() {
@@ -53,12 +55,12 @@ function save() {
   if (!sim || G.mode === 'title' || cine) return;
   const ents = sim.list.map(({ out, outs, feeds, ore, src, lastD, wait, turn, ramp, on, why, dry, ...e }) => e);
   const s = { v: 1, seed: world.seed, n: G.n, inv: G.inv, perks: [...G.perks], lines: G.lines, hold: G.hold, tod: G.tod, step: G.step, flags: G.flags,
-    p: { x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch }, edits: [...world.edits], ore: [...world.ore], relics: world.relics.map(r => r.got), ents };
+    bro: bro.save(), p: { x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch }, edits: [...world.edits], ore: [...world.ore], relics: world.relics.map(r => r.got), ents };
   try { localStorage.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: the game still plays */ }
 }
 function readSave() { try { const s = JSON.parse(localStorage.getItem(KEY)); return s && s.v === 1 ? s : null; } catch { return null; } }
 function loadGame(s) {
-  Object.assign(G, { tool: null, inv: s.inv, lines: s.lines, tod: s.tod, step: s.step, flags: s.flags }); G.perks.clear(); s.perks.forEach(p => G.perks.add(p));
+  Object.assign(G, { tool: null, inv: s.inv, lines: s.lines, tod: s.tod, step: s.step, flags: s.flags }); G.perks.clear(); s.perks.forEach(p => G.perks.add(p)); if (s.bro) { bro.on = s.bro.on; bro.name = s.bro.name || bro.name; }
   startWorld(s.seed, s.n, s);
 }
 
@@ -101,7 +103,7 @@ function movePlayer(dt, wish) {
   if (jump && P.ground) { P.vy = 7.4 * Math.sqrt(world.gravity / .8); P.ground = false; P.air = 0; sound.jump(); }
   P.air = (P.air || 0) + dt;
   P.jet = false;
-  if (jump && !P.ground && P.air > .22 && P.fuel > 0) { P.vy = Math.min(P.vy + (21 * world.gravity + 15) * dt, 6.2); P.fuel -= dt / (G.perks.has('jet') ? 2.6 : 1.3); P.jet = true; if (Math.random() < .5) spark(P.x, P.y + .3, P.z, [1, .7, .3], 1, .1); }
+  if (jump && !P.ground && P.air > .22 && P.fuel > 0 && !bro.lent('jetpack')) { P.vy = Math.min(P.vy + (21 * world.gravity + 15) * dt, 6.2); P.fuel -= dt / (G.perks.has('jet') ? 2.6 : 1.3); P.jet = true; if (Math.random() < .5) spark(P.x, P.y + .3, P.z, [1, .7, .3], 1, .1); if (Math.random() < .3) puff(P.x, P.y + .1, P.z, .3, .9, .3, [.95, .93, .9]); }
   else if (jump && inLiq) P.vy = Math.min(P.vy + 40 * dt, 3.5);
   if (P.ground) P.fuel = Math.min(1, P.fuel + dt * 1.6);
   // Belts carry you too.
@@ -132,6 +134,7 @@ function movePlayer(dt, wish) {
 }
 
 // ---- Camera and picking ---------------------------------------------------------------------
+const kick = { x: 0, v: 0, p: .4 };
 const cam = { eye: [0, 0, 0], f: [0, 0, -1], u: [0, 1, 0], C: [0, 0, 0], fov: 1.2, bend: .0022 };
 function updateCamera(dt) {
   const asp = innerWidth / innerHeight;
@@ -144,7 +147,9 @@ function updateCamera(dt) {
   const bob = P.walk * (1 - m);
   const ef = [-m * D.x + Math.cos(P.yaw) * Math.cos(P.bob) * .035 * bob, P.y + P.lift + 1.6 + Math.abs(Math.sin(P.bob)) * .06 * bob, -m * D.z];
   const tilt = 1.02, ed = [0, D.y + D.dist * Math.sin(tilt), D.dist * Math.cos(tilt)], fd = [0, -Math.sin(tilt), -Math.cos(tilt)];
-  cam.eye = mix(ef, ed, m); cam.f = norm(mix(ff, fd, m)); cam.u = [0, 1, 0];
+  // A shove from behind rolls the view and springs back.
+  kick.v += (-150 * kick.x - 13 * kick.v) * dt; kick.x += kick.v * dt; const kr = kick.x * (1 - m), kp = kick.x * kick.p * (1 - m); ff[1] += kp;
+  cam.eye = mix(ef, ed, m); cam.f = norm(mix(ff, fd, m)); const side = norm(cross(cam.f, [0, 1, 0])); cam.u = norm([side[0] * kr, 1, side[2] * kr]);
   cam.fov = (asp < .8 ? 1.38 : 1.15) * (1 - m) + (asp < .8 ? 1.05 : .8) * m; cam.bend = .0022 + (.0042 - .0022) * m;
 }
 function screenRay(px, py) {
@@ -189,6 +194,7 @@ function tryPlace(t, x, y, z, d, quiet) {
   let e = null;
   if (spec.block) world.set(x, y, z, spec.block); else e = sim.add(t, x, y, z, d);
   if (e?.rock) toast('No ore here, so this drill digs rock');
+  if (e) { const X = delta(bro.x - x - .5), Z = delta(bro.z - z - .5); if (bro.on && t !== 'belt' && Math.abs(X) < .72 && Math.abs(Z) < .72 && bro.y < y + 1 && bro.y > y - 1) { bro.y = y + 1.02; bro.vy = 3; bro.seen.stand = -99; bro.notice('stand', .8, 5); } else bro.notice(t === 'smelter' ? 'smelter' : 'build', t === 'belt' ? .02 : .3, 45); }
   sound.place(); lightT = 0; for (let i = 0; i < 5; i++) spark(x + Math.random(), y + .1, z + Math.random(), [.9, .88, .82], .7, .07);
   return e || true;
 }
@@ -201,10 +207,11 @@ const HARD = { 1: .28, 2: .28, 3: .45, 4: .6, 5: .55, 6: .55, 7: .7, 8: .35, 10:
 function digBlock(x, y, z, b) {
   const col = [...R.pal.slice(b * 3, b * 3 + 3)];
   const plant = flora(b) && world.treeAt.get(idx(x, y, z)); world.set(x, y, z, 0); burst(x + .5, y + .5, z + .5, col, 10);
-  if (plant) for (const c of plant.cells) burst((c & 127) + .5, (c >> 14) + .5, ((c >> 7) & 127) + .5, [...R.pal.slice(33, 36)], 3); sound.crack(); lightT = 0; G.flags.dug = f('dug') + 1;
+  if (plant) for (const c of plant.cells) burst((c & 127) + .5, (c >> 14) + .5, ((c >> 7) & 127) + .5, [...R.pal.slice(33, 36)], 3); sound.crack(); lightT = 0; G.flags.dug = f('dug') + 1; bro.notice('dig', .12, 50);
   if (ORE_ITEM[b]) give(ORE_ITEM[b], 3); else if (flora(b)) give('fiber', plant ? Math.max(2, Math.round(plant.cells.length / 4)) : 1); else if (b === B.PANEL) give('iron'); else if (b === B.LAMP) { give('crystal'); give('rock'); } else give('rock', b === B.ROCK || b === B.DEEP ? 2 : 1);
 }
 function updateDig(dt) {
+  if (act.dig && bro.lent('digger')) { digging = null; if (!act.warned) { act.warned = 1; toast(`${bro.name} has your digger`); sound.no(); } return; }
   const on = act.dig && G.mode === 'walk' && !panelFor && look;
   if (!on || (!look.e && !HARD[look.b]) || look.e?.t === 'ship') { digging = null; if (act.dig && look?.b && !HARD[look.b] && !act.warned) { act.warned = 1; toast('Too hard to dig'); } return; }
   const id = idx(look.x, look.y, look.z);
@@ -254,6 +261,7 @@ function droneTap(h, dragging) {
   if (!h) return;
   const t = G.tool;
   if (!t) { if (!dragging && h.e) openPanel(h.e); return; }
+  if (t === 'dig' && bro.lent('digger')) { if (!dragging) { toast(`${bro.name} has your digger`); sound.no(); } return; }
   if (t === 'dig') { if (h.e && h.e.t !== 'ship') removeEnt(h.e); else if (!dragging && h.b && HARD[h.b]) digBlock(h.x, h.y, h.z, h.b); else if (!dragging && h.b) toast('Too hard to dig'); return; }
   if (!dragging && swapIn(t, h.e)) return;
   if (h.e && !BUILD[t].block) { if (!dragging) { if (h.e.t === t && TURNS.has(t)) { aim(h.e, (h.e.d + 1) & 3); sound.link(); } else openPanel(h.e); } return; }
@@ -271,9 +279,16 @@ function swapIn(t, b) {
 function spark(x, y, z, c, v, s) { if (parts.length < 260) parts.push({ x, y, z, c, s, vx: (Math.random() - .5) * v * 2, vy: Math.random() * v * 1.6, vz: (Math.random() - .5) * v * 2, t: .5 + Math.random() * .4 }); }
 function burst(x, y, z, c, n) { for (let i = 0; i < n; i++) spark(x + (Math.random() - .5) * .7, y + (Math.random() - .5) * .7, z + (Math.random() - .5) * .7, c, 2, .13); }
 
+// Puffs of smoke, steam and dust.
+function puff(x, y, z, s, life, a, c, vx = 0, vy = .5, vz = 0) { if (puffs.length < 110) puffs.push({ x, y, z, s, t: 0, life, a, c, vx: vx + (Math.random() - .5) * .3, vy, vz: vz + (Math.random() - .5) * .3 }); }
+
 function doScan() {
   if (scan && scan.r < 60) return;
-  scan = { x: P.x, z: P.z, r: 1, life: 1 }; sound.scan(); G.flags.scanned = 1;
+  if (bro.lent('scanner')) { toast(`${bro.name} has your scanner`); sound.no(); return; }
+  scanFrom(P.x, P.z); G.flags.scanned = 1;
+}
+function scanFrom(sx, sz) {
+  scan = { x: sx, z: sz, r: 1, life: 1 }; sound.scan();
   const best = {};
   for (const p of world.patches) { if (!ORE_ITEM[world.get(p.x, p.y - 1, p.z)]) continue; const d = Math.hypot(delta(p.x - P.x), delta(p.z - P.z)); if (d < 62 && (!best[p.kind] || d < best[p.kind].d)) best[p.kind] = { d, p }; }
   marks = Object.values(best).map(({ d, p }) => ({ x: p.x + .5, y: p.y + 1.4, z: p.z + .5, d, k: ORE_ITEM[p.kind], name: ITEMS[ORE_ITEM[p.kind]].name, until: G.t + 25 }));
@@ -281,10 +296,48 @@ function doScan() {
 }
 function toggleDrone() {
   if (cine || G.mode === 'title') return;
+  if (G.mode === 'walk' && bro.lent('drone')) { toast(`${bro.name} has the drone`); sound.no(); return; }
   closePanel(); paint = null; act.dig = false;
-  if (G.mode === 'walk') { G.mode = 'drone'; D.x = D.z = 0; D.y = P.y; G.flags.drone = 1; if (document.pointerLockElement) document.exitPointerLock(); }
+  if (G.mode === 'walk') { bro.seen.drone = -99; setTimeout(() => bro.notice('drone', .7, 30), 2500); G.mode = 'drone'; D.x = D.z = 0; D.y = P.y; G.flags.drone = 1; if (document.pointerLockElement) document.exitPointerLock(); }
   else { G.mode = 'walk'; lock(); }
   sound.drone(); syncUI();
+}
+
+// ---- The little brother ---------------------------------------------------------------------------
+const broEnt = { t: 'bro' };
+const bro = new Brother({
+  P, world: () => world, time: () => G.t, busy: () => G.mode === 'drone', paused: () => !!panelFor || !!cine || !$('menu').hidden,
+  solid, at: (x, y, z) => sim.at(x, y, z), belt: e => { const v = G.perks.has('belts') ? 2.9 : 1.8; return [DIRS[e.d][0] * v, DIRS[e.d][1] * v]; },
+  voice: t => sound.babble(t, clamp(1.15 - Math.hypot(delta(bro.x - P.x), delta(bro.z - P.z)) / 22, .15, 1)),
+  patter: d => sound.patter(1 - d / 9), ui: () => { sayText = ''; panelSig = ''; syncUI(); },
+  bump: (x, z) => { P.vx += x * 1.7; P.vz += z * 1.7; const c = Math.cos(P.yaw), q = Math.sin(P.yaw); kick.v += (x * c + z * q >= 0 ? 1 : -1) * (1.1 + Math.abs(x * c + z * q) * .22); kick.p = .35 + Math.random() * .3; sound.bump(); if (digging) digging = null; },
+  jet: (x, y, z) => { if (Math.random() < .7) spark(x, y, z, [1, .7, .3], .8, .08); if (Math.random() < .25) puff(x, y - .1, z, .22, .8, .3, [.95, .93, .9]); },
+  boop: (x, z) => { if (!scan || scan.r > 25) scanFrom(x, z); }, digAt: (x, y, z, b) => { const c = [...R.pal.slice(b * 3, b * 3 + 3)]; world.set(x, y, z, 0); burst(x + .5, y + .6, z + .5, c, 10); sound.crack(); },
+  canLend: t => t === 'digger' ? f('dug') > 3 : t === 'scanner' ? f('scanned') : t === 'drone' ? f('drone') && G.mode === 'walk' : G.mode === 'walk',
+  lent: t => { toast(`${bro.name} borrowed your ${TOOLS[t].name}`); digging = null; }, returned: (t, found, early) => { for (const k in found) give(k, found[k]); if (t === 'jetpack' && !early) P.fuel = 0; sound.link(); },
+});
+// Is he the thing you are looking at? Tested against an upright box around him.
+function pickBro(dir, max) {
+  if (!bro.on || cine) return null; const bx = delta(bro.x - cam.C[0]) - cam.eye[0], bz = delta(bro.z - cam.C[2]) - cam.eye[2], h = Math.hypot(dir[0], dir[2]); if (h < .05) return null;
+  const t = (bx * dir[0] + bz * dir[2]) / (h * h); if (t < .1 || t > max) return null; const off = Math.abs(bx * dir[2] - bz * dir[0]) / h, X = cam.eye[0] + dir[0] * t, Z = cam.eye[2] + dir[2] * t, y = cam.eye[1] + dir[1] * t + cam.bend * (X * X + Z * Z) - bro.y - bro.lift;
+  return off < .34 && y > -.05 && y < 1.5 ? { e: broEnt, t } : null;
+}
+let sayText = '', sayW = 0, sayH = 0;
+function drawSay() {
+  const o = $('say'), on = bro.on && bro.text && !cine && G.mode !== 'title' && !panelFor; if (o.hidden === !!on) o.hidden = !on; if (!on) { sayText = ''; return; }
+  const key = bro.text + (bro.asking || ''); if (key !== sayText) { sayText = key; $('sayText').textContent = bro.text; $('sayName').textContent = bro.name; $('sayBtns').hidden = !bro.asking; o.style.animation = 'none'; void o.offsetWidth; o.style.animation = ''; sayW = o.offsetWidth; sayH = o.offsetHeight; }
+  const p = project(bro.x, bro.y + bro.lift + 1.62, bro.z), dock = $('dock').offsetHeight, tall = innerHeight > innerWidth, thumbs = touch && G.mode === 'walk', low = innerHeight - (thumbs && tall ? 384 : dock + 14) - sayH, side = 14; let x, y, off = !p || p[0] < -40 || p[0] > innerWidth + 40 || p[1] < 0 || p[1] > innerHeight;
+  if (off !== o.classList.contains('off')) { o.classList.toggle('off', off); sayW = o.offsetWidth; sayH = o.offsetHeight; }
+  if (off) { x = innerWidth > 760 ? innerWidth / 2 - sayW - 60 : side; y = low; } else { x = clamp(p[0] - sayW / 2, 10, innerWidth - sayW - (thumbs && !tall ? 180 : touch ? 10 : 80)); y = clamp(p[1] - sayH - 14, G.mode === 'walk' && innerWidth < 760 ? $('goal').offsetHeight + 24 : 60, low); }
+  o.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)`;
+}
+function drawBro() {
+  let { x, y, z, a, walk } = bro, pose = bro.pose(), talk = bro.talkT > 0; if (!bro.on) return;
+  if (cine) { if (cine.k !== 'title') return; const L = world.landing, q = -G.t * .42 + 1.2, r = 3.5 + Math.sin(G.t * .7) * .25; x = L.x + .5 + Math.cos(q) * r; z = L.z + .5 + Math.sin(q) * r; y = world.surface(Math.floor(x), Math.floor(z)) + world.lift(x, world.surface(Math.floor(x), Math.floor(z)), z) + Math.abs(Math.sin(G.t * 9)) * .07; a = q - Math.PI / 2; walk = .95; pose = 2; talk = false; } else y += bro.lift;
+  const bob = bro.ground || cine ? Math.sin(G.t * (walk > .2 ? 14 : 2.4)) * (walk > .2 ? .018 : .008) : 0; y += Math.max(0, bob);
+  R.put('bro', x, y, z, a, Math.min(.99, walk) + pose * 2); R.put((talk && Math.sin(G.t * 23) > -.25) || (bro.munch > 0 && Math.sin(G.t * 11) > 0) ? 'broTalk' : 'broSmile', x, y, z, a);
+  R.put('broBowl', x, y, z, a, 0, 1, 0, 0, 1, 1, 1, .3, true);
+  if (bro.loan && bro.loan !== 'jetpack' && !cine) { const c = Math.cos(a), q = Math.sin(a), X = .36, Z = .215; R.put('tool', x + X * c - Z * q, y + .56, z + X * q + Z * c, a, 1, .85); }
 }
 
 // ---- Wildlife ------------------------------------------------------------------------------------
@@ -314,7 +367,7 @@ function drawLife() {
 // ---- Launch and landing ------------------------------------------------------------------------
 function launch() {
   if (!ready()) return;
-  closePanel(); const r = sim.rates(); if (Object.keys(r).length) G.lines.push({ from: world.name, r });
+  if (bro.loan) bro.giveBack(true); bro.asking = null; bro.text = ''; closePanel(); const r = sim.rates(); if (Object.keys(r).length) G.lines.push({ from: world.name, r });
   G.m = 0; G.tool = null; cine = { k: 'up', t: 0 }; G.mode = 'walk'; if (document.pointerLockElement) document.exitPointerLock(); sound.launch(); syncUI();
 }
 function cineCamera(dt, asp) {
@@ -343,12 +396,21 @@ function showWarp() {
 const list = r => { const a = Object.keys(r).map(k => `${r[k]} ${r[k] > 1 && ITEMS[k].many || ITEMS[k].name.toLowerCase()}`); return a.length > 1 ? a.slice(0, -1).join(', ') + ' and ' + a.at(-1) : a[0]; };
 
 // ---- Interface -----------------------------------------------------------------------------------
+// What you just picked up, in the corner. Repeats add up instead of stacking.
+const got = new Map();
+function feed(k, n) {
+  if (G.mode === 'title' || cine || !ICON[k]) return; let q = got.get(k);
+  if (!q) { q = { n: 0, el: el('div', 'glass') }; q.el.append(icon(k), el('span')); $('feed').append(q.el); got.set(k, q); if (got.size > 5) drop(got.keys().next().value); }
+  q.n += n; q.t = 2.6; q.el.lastChild.textContent = `+${q.n} ${q.n > 1 && ITEMS[k].many ? ITEMS[k].many : ITEMS[k].name.toLowerCase()}`; q.el.classList.remove('go');
+}
+function drop(k) { const q = got.get(k); got.delete(k); q.el.remove(); }
 function toast(t, long) { const o = $('toast'); o.textContent = t; o.classList.add('on'); toastT = long ? 6 : 2.4; }
 const icon = k => { const i = new Image(); i.src = ICON[k]; i.alt = ''; i.draggable = false; return i; };
+const GROUPS = { belt: 1, solar: 1, lamp: 1 };   // a divider goes in front of these
 function buildHotbar() {
-  const bar = $('hot'); bar.replaceChildren();
-  const mk = (t, name) => { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.setAttribute('aria-label', name); b.append(icon(t === 'rock' ? 'rockB' : t), el('span', '', name), el('i')); b.onclick = () => choose(t); bar.append(b); };
-  mk('dig', 'Dig'); for (const t in BUILD) if (unlocked(t)) mk(t, BUILD[t].short || BUILD[t].name);
+  const bar = $('hot'); bar.replaceChildren(); let n = 0;
+  const mk = (t, name) => { const b = el('button'); b.type = 'button'; b.dataset.t = t; b.setAttribute('aria-label', name); b.append(icon(t === 'rock' ? 'rockB' : t), el('span', '', name)); if (n < 10) b.append(el('u', '', String(++n % 10))); b.append(el('i')); if (t === 'dig') b.lastChild.hidden = true; b.onclick = () => choose(t); bar.append(b); };
+  mk('dig', 'Dig'); for (const t in BUILD) if (unlocked(t)) { if (GROUPS[t]) bar.append(el('hr')); mk(t, BUILD[t].short || BUILD[t].name); }
   packDirty = true; syncUI();
 }
 function choose(t) { G.tool = G.tool === t ? null : t; if (G.tool === 'dig' && G.mode === 'walk' && !touch) { G.tool = null; toast('Hold the left mouse button to dig'); } sound.tick(); syncUI(); const b = document.querySelector(`#hot [data-t="${t}"]`); b?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' }); }
@@ -360,59 +422,90 @@ function syncUI() {
   document.querySelectorAll('#hot button').forEach(x => x.setAttribute('aria-pressed', String(x.dataset.t === G.tool)));
   $('bDrone').setAttribute('aria-pressed', String(dr)); $('bDrone').setAttribute('aria-label', dr ? 'Back to walking' : 'Drone view');
   const s = G.tool && BUILD[G.tool], tip = $('tip'); tip.hidden = !G.tool;
-  if (G.tool) { tip.replaceChildren(el('b', '', s ? s.name : 'Dig')); if (s) { tip.append(' ', s.info + '. '); for (const k in s.cost) { const c = el('span', 'cost'); c.append(icon(k), String(s.cost[k])); tip.append(c); } } else tip.append(' Tap a machine to take it back, or the ground to dig'); }
+  if (G.tool) { tip.replaceChildren(el('b', '', s ? s.name : 'Dig'), el('span', '', s ? s.info : 'Tap a machine to take it back, or the ground to dig')); if (s) for (const k in s.cost) { const c = el('span', 'cost' + ((G.inv[k] || 0) < s.cost[k] ? ' short' : '')); c.append(icon(k), String(s.cost[k])); tip.append(c); } }
   $('bPlace').hidden = !G.tool || G.tool === 'dig'; $('bTurn').hidden = !G.tool || !TURNS.has(G.tool);
+  $('bDig').classList.toggle('lent', bro.lent('digger')); $('bScan').classList.toggle('lent', bro.lent('scanner')); $('bDrone').classList.toggle('lent', bro.lent('drone'));
 }
 function refreshPack() {
   packDirty = false; const p = $('pack'); p.replaceChildren();
   for (const k in ITEMS) if (G.inv[k]) { const c = el('span'); c.title = ITEMS[k].name; c.append(icon(k), String(G.inv[k])); p.append(c); }
   document.querySelectorAll('#hot button').forEach(b => { const s = BUILD[b.dataset.t]; if (!s) return; const n = Math.min(...Object.keys(s.cost).map(k => Math.floor((G.inv[k] || 0) / s.cost[k]))); b.lastChild.textContent = n > 99 ? '99' : n; b.classList.toggle('none', !n); });
   const L = $('load'); L.replaceChildren(); const nd = need();
-  for (const k in nd) { const h = Math.min(nd[k], G.hold[k] || 0), r = el('div'), bar = el('div', 'bar'), i = el('i'); i.style.width = h / nd[k] * 100 + '%'; bar.append(i); r.append(icon(k), el('span', '', ITEMS[k].name), bar, el('span', '', `${h}/${nd[k]}`)); L.append(r); }
+  for (const k in nd) { const h = Math.min(nd[k], G.hold[k] || 0), r = el('div', h >= nd[k] ? 'full' : ''), bar = el('div', 'bar'), i = el('i'); i.style.width = h / nd[k] * 100 + '%'; bar.append(i); r.append(icon(k), el('span', '', ITEMS[k].name), bar, el('span', '', `${h}/${nd[k]}`)); L.append(r); }
 }
-let uiT = 0, goalKey = '';
+let uiT = 0, goalKey = '', ringV = -1;
 function refreshHud(dt) {
   if ((toastT -= dt) < 0) $('toast').classList.remove('on');
-  if (packDirty) refreshPack();
+  if (packDirty) { refreshPack(); syncUI(); }
+  for (const [k, q] of got) { q.t -= dt; if (q.t < .4) q.el.classList.add('go'); if (q.t <= 0) drop(k); }
+  // Digging ring and fuel, every frame so they feel attached to your hand.
+  const dp = digging ? Math.min(1, digging.t / digging.n) : 0; if (dp !== ringV) { ringV = dp; $('ring').setAttribute('stroke-dasharray', `${dp * 100} 100`); $('ring').setAttribute('opacity', dp > 0 ? 1 : 0); }
+  const fu = P.fuel < .995; $('fuel').classList.toggle('on', fu); if (fu) { $('fuelBar').style.height = Math.max(0, P.fuel) * 100 + '%'; $('fuel').classList.toggle('dry', P.fuel < .25); }
+  drawCompass();
   if ((uiT -= dt) > 0) return; uiT = .2;
   if (G.n === 0) for (let i = 8; i >= G.step; i--) if (GOALS[i].ok()) { G.step = i + 1; sound.good(); break; }   // skipping ahead is fine
   const g = goal(), k = g.t + G.n; if (k !== goalKey) { goalKey = k; $('goalT').textContent = g.t; $('goalH').textContent = g.h(); $('goal').classList.remove('pulse'); void $('goal').offsetWidth; $('goal').classList.add('pulse'); }
   const nm = world.name; if (dayName !== nm) { dayName = nm; $('planet').textContent = nm; }
   $('pw').textContent = `${Math.round(sim.use)} of ${Math.round(sim.gen)}`; $('pwBar').style.width = clamp(sim.use / Math.max(1, sim.gen), 0, 1) * 100 + '%'; $('power').classList.toggle('low', sim.ratio < .98);
   if (panelFor) fillPanel();
-  const h = $('hint'), e = G.mode === 'walk' && !panelFor && look?.e; h.hidden = !e; $('bUse').hidden = !e;
-  if (e) h.textContent = (e.t === 'ship' ? 'Ship' : BUILD[e.t].name) + (e.why ? '. ' + e.why : '') + (touch ? '' : '. Press E');
+  const sa = G.tod < .66 ? G.tod / .66 : (G.tod - .66) / .34, dot = $('sunDot'), an = Math.PI * (1 - sa); dot.setAttribute('cx', 22 + Math.cos(an) * 19); dot.setAttribute('cy', 17 - Math.sin(an) * 14.5); dot.setAttribute('fill', G.tod < .66 ? '#ffc53d' : '#b9c4ff');
+  const h = $('hint'), e = G.mode === 'walk' && !panelFor && (broLook ? broEnt : look?.e); h.hidden = !e; $('bUse').hidden = !e; $('cross').classList.toggle('use', !!e);
+  if (e) $('hintT').textContent = e === broEnt ? bro.name : (e.t === 'ship' ? 'Ship' : BUILD[e.t].name) + (e.why ? '. ' + e.why : '');
+  if (sim.sunlight < .05) bro.notice('night', .3, 200); if (sim.ratio < .9) bro.notice('slow', .06, 90);
+}
+// Compass strip. North is the way you face when you land.
+let comp = null;
+function drawCompass() {
+  const box = $('compass'); if (G.mode !== 'walk' || touch && innerWidth < 1041 || innerWidth < 1041) return;
+  if (!comp) { comp = []; for (let i = 0; i < 24; i++) { const n = { 0: 'N', 6: 'E', 12: 'S', 18: 'W' }[i], e = el('span', n ? (i ? '' : 'n') : 't', n || ''); box.append(e); comp.push([e, i / 24 * Math.PI * 2]); } comp.pins = new Map(); }
+  const w = box.clientWidth, place = (e, a) => { let d = a - P.yaw; d -= Math.PI * 2 * Math.round(d / (Math.PI * 2)); const x = d / 1.25 * w / 2; e.style.transform = `translate(calc(-50% + ${x.toFixed(1)}px),-50%)`; e.style.opacity = Math.abs(x) > w / 2 - 6 ? 0 : 1 - Math.max(0, Math.abs(x) / (w / 2) - .7) * 2.4; };
+  for (const [e, a] of comp) place(e, a);
+  const L = world.landing, pins = [{ id: 'ship', x: L.x + .5, z: L.z + .5, k: 'ship' }]; if (bro.on) pins.push({ id: 'bro', x: bro.x, z: bro.z, k: 'bro' }); for (const m of marks) if (m.until > G.t) pins.push({ id: m.name + m.x, x: m.x, z: m.z, k: m.k || 'relic' });
+  const live = new Set(); for (const p of pins) { live.add(p.id); let e = comp.pins.get(p.id); if (!e) { e = el('span'); e.append(icon(p.k)); box.append(e); comp.pins.set(p.id, e); } place(e, Math.atan2(delta(p.x - P.x), -delta(p.z - P.z))); }
+  for (const [id, e] of comp.pins) if (!live.has(id)) { e.remove(); comp.pins.delete(id); }
 }
 function drawMarks() {
-  const box = $('marks'), L = world.landing, all = marks.filter(m => m.until > G.t);
+  const box = $('marks'), L = world.landing, goalH = $('goal').offsetHeight, goalW = $('goal').offsetWidth, all = marks.filter(m => m.until > G.t);
   const ds = Math.hypot(delta(L.x - P.x), delta(L.z - P.z)); if (ds > 15 && !cine && G.mode !== 'title') all.push({ x: L.x + .5, y: L.y + 9, z: L.z + .5, name: 'Ship' });
   while (box.children.length < all.length) box.append(el('div')); while (box.children.length > all.length) box.lastChild.remove();
   all.forEach((m, i) => {
     const e = box.children[i], p = project(m.x, m.y, m.z), d = Math.round(Math.hypot(delta(m.x - P.x), delta(m.z - P.z)));
-    if (!p || p[0] < 20 || p[0] > innerWidth - 20 || p[1] < 60) { e.style.opacity = 0; return; }
+    if (!p || p[0] < 20 || p[0] > innerWidth - 20 || p[1] < 78 || p[1] < goalH + 44 && p[0] < goalW + 60) { e.style.opacity = 0; return; }
     e.style.opacity = 1; e.style.transform = `translate(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px) translate(-50%,-100%)`; const t = `${m.name} ${d} m`; if (e.textContent !== t) e.textContent = t;
   });
 }
 
 // ---- Machine panel -----------------------------------------------------------------------------
 let panelSig = '';
-function openPanel(e) { panelFor = e; panelSig = ''; $('panel').hidden = false; if (document.pointerLockElement) document.exitPointerLock(); fillPanel(); sound.tick(); }
+function openPanel(e) { if (e === broEnt) { bro.a = Math.atan2(delta(P.z - bro.z), delta(P.x - bro.x)); } panelFor = e; panelSig = ''; $('panel').hidden = false; if (document.pointerLockElement) document.exitPointerLock(); fillPanel(); sound.tick(); }
 function closePanel() { if (!panelFor) return; panelFor = null; $('panel').hidden = true; }
 const row = (k, a, b) => { const r = el('div', 'item'); r.append(icon(k), el('span', '', ITEMS[k].name), el('b', '', b === undefined ? a : `${a} of ${b}`)); return r; };
 const btn = (t, fn, main) => { const b = el('button', main ? 'main' : '', t); b.type = 'button'; b.onclick = () => { fn(); panelSig = ''; if (panelFor) fillPanel(); }; return b; };
+function fillBro() {
+  const sig = JSON.stringify([bro.loan, bro.asking, bro.mode, bro.quiet > 0, G.inv.fiber > 0, bro.text, bro.name]); if (sig === panelSig) return; panelSig = sig;
+  $('panelT').textContent = bro.name; $('panelI').src = ICON.bro; $('panelS').textContent = bro.loan ? `Has your ${TOOLS[bro.loan].name}` : bro.quiet > 0 ? 'Chewing. Enjoy the quiet.' : bro.mode === 'wait' ? 'Waiting by the ship, for now' : 'Eight years old. Full of questions.'; $('panelS').className = bro.loan ? 'bad' : bro.quiet > 0 ? 'good' : '';
+  const out = [], foot = []; if (bro.text) out.push(el('p', '', `\u201c${bro.text}\u201d`));
+  if (bro.asking) foot.push(btn('Fine, be careful', () => bro.answer(true), true), btn('No', () => bro.answer(false)));
+  else if (bro.loan) foot.push(btn('Give it back', () => { bro.giveBack(true); closePanel(); lock(); }, true));
+  else { foot.push(btn('Because I said so', () => bro.why()), btn('Ask Uncle Sam', () => bro.why())); }
+  if (!bro.loan) { const b = btn(G.inv.fiber ? 'Give him a snack (1 fiber)' : 'Snack (needs fiber)', () => { G.inv.fiber--; packDirty = true; bro.snack(); sound.good(); }); b.disabled = !G.inv.fiber || bro.quiet > 0; foot.push(b); foot.push(bro.mode === 'wait' ? btn('Come with me', () => bro.come()) : btn('Wait by the ship', () => { bro.hold(); closePanel(); lock(); })); }
+  if (!bro.loan) out.push(el('p', 'quiet', 'A snack buys about a minute of silence. Cut down plants for fiber.')); $('panelBody').replaceChildren(...out); $('panelF').replaceChildren(...foot);
+}
 function fillPanel() {
-  const e = panelFor, body = $('panelBody'), sig = JSON.stringify([e.on, e.why, e.n, e.ins, e.has, e.r, e.d, e.buf?.length, G.hold, G.inv.iron, sim.ratio < .98, e.t === 'ship' ? sim.rates() : 0]);
+  if (panelFor === broEnt) return fillBro();
+  const e = panelFor, body = $('panelBody'), sig = JSON.stringify([e.on, e.why, e.n, e.ins, e.has, e.r, e.d, e.buf?.length, G.hold, G.inv.iron, sim.ratio < .98, e.t === 'ship' ? sim.rates() : 0, e.p === undefined ? 0 : Math.round(e.p * 25)]);
   if (sig === panelSig) return; panelSig = sig;
-  $('panelT').textContent = e.t === 'ship' ? 'Ship' : BUILD[e.t].name; const out = [], foot = [];
+  $('panelT').textContent = e.t === 'ship' ? 'Ship' : BUILD[e.t].name; $('panelI').src = ICON[e.t]; const out = [], foot = [], state = (t, c) => { $('panelS').textContent = t; $('panelS').className = c; };
   if (e.t === 'ship') {
-    const nd = need(); out.push(el('p', '', ready() ? 'Everything is aboard. The factory you leave here keeps running.' : 'Belt these parts in to launch. Anything extra goes to your pack.'));
+    const nd = need(); state(ready() ? 'Ready to launch' : 'Waiting for parts', ready() ? 'good' : ''); out.push(el('p', '', ready() ? 'Everything is aboard. The factory you leave here keeps running.' : 'Belt these parts in to launch. Anything extra goes to your pack.'));
     for (const k in nd) out.push(row(k, Math.min(nd[k], G.hold[k] || 0), nd[k]));
     const r = sim.rates(); if (Object.keys(r).length) out.push(el('p', 'quiet', `Arriving by belt each minute: ${list(r)}. This is what ${world.name} will send after you leave.`));
     if (Object.keys(nd).some(k => left(k) && G.inv[k])) foot.push(btn('Load from pack', () => { for (const k in nd) { const n = Math.min(left(k), G.inv[k] || 0); G.hold[k] = (G.hold[k] || 0) + n; G.inv[k] -= n; } packDirty = true; sound.good(); }));
     const b = btn('Launch', launch, true); b.disabled = !ready(); foot.push(b);
   } else {
     const st = e.why || (e.t === 'solar' ? (sim.sunlight > .05 ? `Making ${(6 * world.sun * sim.sunlight).toFixed(1)} power` : 'Waiting for sunrise') : e.rock ? 'Digging rock' : e.t === 'wind' ? `Making ${sim.windAt(e.y).toFixed(1)} power at this height` : BUILD[e.t].power ? (sim.ratio < .98 ? `Working at ${Math.round(sim.ratio * 100)}%, not enough power` : 'Working') : BUILD[e.t].info + '.');
-    out.push(el('p', '', st));
+    state(st, e.why ? 'bad' : BUILD[e.t].power && sim.ratio < .98 ? 'bad' : e.on || e.t === 'crate' || e.t === 'belt' ? 'good' : '');
+    if (BUILD[e.t].power) { const w = el('div', 'work'), i = el('i'); i.style.width = clamp(e.p || 0, 0, 1) * 100 + '%'; w.append(i); out.push(w); }
     if (e.t === 'assembler') {
       const g = el('div', 'recipes'); for (const r in RECIPES) { if (r === 'cell' && G.n === 0) continue; const b = el('button'); b.type = 'button'; b.setAttribute('aria-pressed', String(e.r === r)); b.append(icon(r), el('b', '', ITEMS[r].name), el('span', '', Object.keys(RECIPES[r].in).map(k => `${RECIPES[r].in[k]} ${ITEMS[k].name.toLowerCase()}`).join(' + ')));
         b.onclick = () => { if (e.r !== r) { for (const k in e.ins) give(k, e.ins[k]); e.ins = {}; e.r = r; e.p = 0; sound.link(); } panelSig = ''; fillPanel(); }; g.append(b); } out.push(g);
@@ -427,23 +520,36 @@ function fillPanel() {
   body.replaceChildren(...out); $('panelF').replaceChildren(...foot);
 }
 
+// ---- Settings, kept apart from the saved game ------------------------------------------------------
+const SET = { q: 'auto', look: 100, sound: true };
+function applySettings() {
+  R.post = SET.q !== 'light'; R.shadows = SET.q !== 'light'; R.scale = SET.q === 'light' ? .75 : 1; R.coverR = SET.q === 'light' ? 26 : touch && SET.q !== 'high' ? 42 : 50; slow = .016; sound.set(SET.sound);
+  document.querySelectorAll('#sQ button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.q === SET.q))); $('sLook').value = SET.look; $('sSound').checked = SET.sound; $('sBro').checked = bro.on; $('sName').value = bro.name; $('broRow').hidden = !bro.on;
+  try { localStorage.setItem('overburden-set', JSON.stringify(SET)); } catch { /* fine without */ }
+}
+function openMenu() { applySettingsView(); $('menu').hidden = $('shade').hidden = false; act.dig = false; save(); }
+function applySettingsView() { $('sBro').checked = bro.on; $('sName').value = bro.name; $('broRow').hidden = !bro.on; }
+function closeMenu() { $('menu').hidden = $('shade').hidden = true; delete $('mNew').dataset.sure; $('mNew').textContent = 'Start over'; save(); lock(true); }
+
 // ---- Controls ----------------------------------------------------------------------------------
 let noLock = false;
 function lock(soft) { if (touch || noLock || G.mode !== 'walk' || panelFor || cine) return; try { const p = $('c').requestPointerLock?.(); p?.catch?.(() => { if (!soft) { noLock = true; toast('Drag to look. Hold G to dig, press B to build.', true); } }); } catch { noLock = true; } }
 function setupInput() {
   const c = $('c');
   addEventListener('keydown', e => {
-    if (G.mode === 'title') return; if (e.repeat) { if (['Space', 'Tab'].includes(e.code)) e.preventDefault(); return; }
+    if (G.mode === 'title' || /^(INPUT|SELECT)$/.test(e.target.tagName)) return; if (!$('menu').hidden) { if (e.code === 'Escape' || e.code === 'KeyM') closeMenu(); return; }
+    if (bro.asking && (e.code === 'KeyY' || e.code === 'KeyN')) { bro.answer(e.code === 'KeyY'); return; } if (e.code === 'KeyM') { if (document.pointerLockElement) document.exitPointerLock(); openMenu(); return; }
+    if (e.repeat) { if (['Space', 'Tab'].includes(e.code)) e.preventDefault(); return; }
     keys[e.code] = true; if (['Space', 'Tab', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
     if (e.code === 'KeyV' || e.code === 'Tab') toggleDrone();
     if (e.code === 'KeyF') doScan(); if (e.code === 'KeyR') rotate(); if (e.code === 'KeyG') act.dig = true; if (e.code === 'KeyB') placeLook();
-    if (e.code === 'KeyE') { if (panelFor) { closePanel(); lock(); } else { const h = G.mode === 'drone' ? hover : look; if (h?.e) openPanel(h.e); } }
+    if (e.code === 'KeyE') { if (panelFor) { closePanel(); lock(); } else { const h = G.mode === 'drone' ? hover : broLook || look; if (h?.e) openPanel(h.e); } }
     if (e.code === 'Escape' || e.code === 'KeyQ') { if (panelFor) closePanel(); else if (G.tool) { G.tool = null; paint = null; syncUI(); } }
     if (/^Digit\d$/.test(e.code)) { const b = document.querySelectorAll('#hot button')[(+e.code[5] + 9) % 10]; if (b) choose(b.dataset.t); }
   });
   addEventListener('keyup', e => { keys[e.code] = false; if (e.code === 'KeyG') { act.dig = false; act.warned = 0; } });
   // Esc frees the mouse, so treat that as pause.
-  document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && G.mode === 'walk' && !panelFor && !cine && document.hasFocus()) { act.dig = false; $('menu').hidden = false; save(); } });
+  document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && G.mode === 'walk' && !panelFor && !cine && document.hasFocus()) { if ($('menu').hidden) openMenu(); } });
   document.addEventListener('pointerlockerror', () => { if (!noLock) { noLock = true; toast('Drag to look. Hold G to dig, press B to build.', true); } });
   addEventListener('blur', () => { for (const k in keys) keys[k] = false; act.dig = act.jump = false; });
   c.addEventListener('contextmenu', e => e.preventDefault());
@@ -461,12 +567,12 @@ function setupInput() {
     }
   });
   c.addEventListener('pointermove', e => {
-    if (document.pointerLockElement === c) { P.yaw += clamp(e.movementX, -160, 160) * .0023; P.pitch = clamp(P.pitch - clamp(e.movementY, -160, 160) * .0023, -1.5, 1.5); return; }
+    if (document.pointerLockElement === c) { const k = .000023 * SET.look; P.yaw += clamp(e.movementX, -160, 160) * k; P.pitch = clamp(P.pitch - clamp(e.movementY, -160, 160) * k, -1.5, 1.5); return; }
     const p = ptr.get(e.pointerId); if (!p) { if (G.mode === 'drone') hover = pick(screenRay(e.clientX, e.clientY), 110, true); return; }
     const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY; if (Math.hypot(p.x - p.sx, p.y - p.sy) > 9) p.moved = true;
     if (G.mode === 'walk') {
       if (p.role === 'stick') { let x = (p.x - p.sx) / 52, y = (p.y - p.sy) / 52; const l = Math.hypot(x, y); stick.run = l > 1.25; if (l > 1) { x /= l; y /= l; } stick.x = x; stick.y = y; $('nub').style.transform = `translate(${x * 34}px,${y * 34}px)`; }
-      else { const k = p.type === 'mouse' ? .0036 : .0062; P.yaw += dx * k; P.pitch = clamp(P.pitch - dy * k, -1.5, 1.5); }
+      else { const k = (p.type === 'mouse' ? .000036 : .000062) * SET.look; P.yaw += dx * k; P.pitch = clamp(P.pitch - dy * k, -1.5, 1.5); }
       return;
     }
     const pan = () => { const k = D.dist * Math.tan(cam.fov / 2) * 2 / innerHeight; D.x -= dx * k; D.z -= dy * k * 1.15; limitDrone(); };
@@ -482,18 +588,21 @@ function setupInput() {
     if (p.role === 'stick') { stick.x = stick.y = 0; stick.run = false; $('stick').classList.remove('on'); $('nub').style.transform = ''; }
     if (e.pointerType === 'mouse' && G.mode === 'walk') { act.dig = false; act.warned = 0; }
     if (e.type === 'pointercancel') { paint = null; return; }
-    if (G.mode === 'walk' && p.role === 'look' && p.type !== 'mouse' && !p.moved && performance.now() - p.t < 300) { const h = pick(screenRay(e.clientX, e.clientY), REACH + 1); if (h?.e) openPanel(h.e); }
-    if (G.mode === 'drone') { if (paint) { paint = null; save(); } else if (!p.moved && p.role !== 'brush' && p.b === 0 && G.tool !== 'belt') droneTap(hover); else if (!p.moved && p.b === 2 && G.tool) { G.tool = null; syncUI(); } }
+    if (G.mode === 'walk' && p.role === 'look' && p.type !== 'mouse' && !p.moved && performance.now() - p.t < 300) { const ray = screenRay(e.clientX, e.clientY), h = pickBro(ray, REACH) || pick(ray, REACH + 1); if (h?.e) openPanel(h.e); }
+    if (G.mode === 'drone') { if (paint) { paint = null; save(); } else if (!p.moved && p.role !== 'brush' && p.b === 0 && G.tool !== 'belt') { const q = !G.tool && pickBro(screenRay(e.clientX, e.clientY), 90); q ? openPanel(broEnt) : droneTap(hover); } else if (!p.moved && p.b === 2 && G.tool) { G.tool = null; syncUI(); } }
   };
   c.addEventListener('pointerup', up); c.addEventListener('pointercancel', up);
   c.addEventListener('wheel', e => { e.preventDefault(); if (G.mode === 'drone') D.dist = clamp(D.dist * Math.exp(e.deltaY * .0012), 9, 36); else if (G.mode === 'walk') { const bs = [...document.querySelectorAll('#hot button')].map(b => b.dataset.t).slice(1); const i = bs.indexOf(G.tool); choose(bs[(i + (e.deltaY > 0 ? 1 : -1) + bs.length) % bs.length]); } }, { passive: false });
   const hold = (id, on, off) => { const b = $(id); b.addEventListener('pointerdown', e => { e.preventDefault(); sound.wake(); try { b.setPointerCapture(e.pointerId); } catch { /* synthetic */ } b.classList.add('down'); on(); }); for (const t of ['pointerup', 'pointercancel']) b.addEventListener(t, () => { b.classList.remove('down'); off?.(); }); b.addEventListener('contextmenu', e => e.preventDefault()); };
   hold('bDig', () => { act.dig = true; }, () => { act.dig = false; act.warned = 0; }); hold('bJump', () => { act.jump = true; }, () => { act.jump = false; });
-  hold('bPlace', placeLook); hold('bTurn', rotate); hold('bUse', () => { if (look?.e) openPanel(look.e); });
+  hold('bPlace', placeLook); hold('bTurn', rotate); hold('bUse', () => { if (broLook) openPanel(broEnt); else if (look?.e) openPanel(look.e); });
+  $('sayYes').onclick = () => bro.answer(true); $('sayNo').onclick = () => bro.answer(false);
   $('bDrone').onclick = toggleDrone; $('bScan').onclick = doScan; $('panelX').onclick = () => { closePanel(); lock(); };
-  $('bMenu').onclick = () => { $('menu').hidden = false; if (document.pointerLockElement) document.exitPointerLock(); };
-  $('mBack').onclick = () => { $('menu').hidden = true; lock(true); }; $('mSound').onclick = () => { $('mSound').textContent = sound.toggle() ? 'Sound on' : 'Sound off'; };
-  $('mNew').onclick = () => { if ($('mNew').dataset.sure) { $('menu').hidden = true; delete $('mNew').dataset.sure; $('mNew').textContent = 'Start over'; newGame(); buildHotbar(); G.mode = 'walk'; G.m = 0; G.tool = null; syncUI(); save(); } else { $('mNew').dataset.sure = 1; $('mNew').textContent = 'Erase this game? Tap again'; } };
+  $('bMenu').onclick = () => { if (document.pointerLockElement) document.exitPointerLock(); openMenu(); }; $('mBack').onclick = $('shade').onclick = closeMenu;
+  $('sQ').onclick = e => { const q = e.target.dataset?.q; if (q) { SET.q = q; applySettings(); } }; $('sLook').oninput = e => { SET.look = +e.target.value; applySettings(); }; $('sSound').onchange = e => { SET.sound = e.target.checked; applySettings(); };
+  $('sBro').onchange = e => { bro.on = e.target.checked; if (bro.on) { bro.reset(wrap(P.x - 1.5), P.y + .1, wrap(P.z + 1)); bro.fly = 1; } else { bro.loan = bro.asking = null; bro.text = ''; } $('broRow').hidden = !bro.on; syncUI(); save(); };
+  $('sName').oninput = e => { bro.name = e.target.value.trim() || 'Tater'; }; $('sName').onchange = () => save();
+  $('mNew').onclick = () => { if ($('mNew').dataset.sure) { newGame(); buildHotbar(); G.mode = 'walk'; G.m = 0; G.tool = null; syncUI(); closeMenu(); } else { $('mNew').dataset.sure = 1; $('mNew').textContent = 'Erase this game? Press again'; } };
   $('goal').onclick = () => $('goal').classList.toggle('small');
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); }); addEventListener('pagehide', save);
 }
@@ -518,15 +627,19 @@ function update(dt) {
       toast(`Supply drop: ${list(sum)}`, true); sound.good(); const L = world.landing; burst(L.x + .5, L.y + 5, L.z + .5, [1, .8, .4], 26);
     }
   }
+  if (!cine) { bro.update(dt); for (const o of hoppers) if (o.go && Math.hypot(delta(o.x - bro.x), delta(o.z - bro.z)) < 5) { bro.notice('hopper', .01, 120); break; } }
   updateLife(dt); updateCamera(dt);
-  look = G.mode === 'walk' && !cine ? pick(cam.f, REACH) : null;
+  look = G.mode === 'walk' && !cine ? pick(cam.f, REACH) : null; broLook = G.mode === 'walk' && !cine ? pickBro(cam.f, 4.2) : null; if (broLook && look && look.t < broLook.t) broLook = null;
   updateDig(dt);
   if (scan) { scan.r += dt * 21; if (scan.r > 66) { scan.life -= dt * .06; if (scan.life <= 0) scan = null; } }
   for (const p of parts) { p.vy -= 9 * world.gravity * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.t -= dt; } parts = parts.filter(p => p.t > 0);
-  refreshHud(dt);
+  for (const p of puffs) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.vy *= 1 - dt * .4; } puffs = puffs.filter(p => p.t < p.life);
+  if ((smokeT -= dt) < 0) { smokeT = .22; for (const e of sim.list) { if (!e.on || puffs.length > 80 || Math.hypot(delta(e.x - cam.C[0]), delta(e.z - cam.C[2])) > 36) continue; const c = Math.cos(e.d * HALF), q = Math.sin(e.d * HALF);
+    if (e.t === 'smelter' && Math.random() < .7) puff(e.x + .5 - .22 * c + .18 * q, e.y + 1.6, e.z + .5 - .22 * q - .18 * c, .26, 2.6, .42, [.5, .47, .5], .25, .85, .1); else if (e.t === 'drill' && Math.random() < .45) puff(e.x + .5 + (Math.random() - .5) * .7, e.y + .1, e.z + .5 + (Math.random() - .5) * .7, .2, 1.1, .3, [.62, .52, .5], 0, .35); else if (e.t === 'assembler' && Math.random() < .3) spark(e.x + .5, e.y + .62, e.z + .5, [1, .85, .4], .9, .035); } }
+  refreshHud(dt); drawSay();
 }
 function takeRelic(r) {
-  r.got = true; sound.relic(); burst(r.x, r.y + 1.2, r.z, [.75, .4, 1], 40);
+  r.got = true; bro.seen.relic = -99; setTimeout(() => bro.notice('relic', 1, 5), 900); sound.relic(); burst(r.x, r.y + 1.2, r.z, [.75, .4, 1], 40);
   const next = PERK_ORDER.find(p => !G.perks.has(p));
   if (next) { G.perks.add(next); showRelic(PERKS[next].name, PERKS[next].text); buildHotbar(); }
   else { give('iron', 40); give('copper', 40); give('crystal', 30); showRelic('Old cargo', '40 iron, 40 copper and 30 crystal, sealed and still good.'); }
@@ -558,10 +671,11 @@ function frameState() {
   for (const l of lights) { if (n > 7) break; PL.set([delta(l[0] - cam.C[0]), l[1], delta(l[2] - cam.C[2]), l[3]], n * 4); PLC.set(l[4].map(v => v * glowK), n * 3); n++; }
   const m = cine ? .4 : G.m;
   return { t: G.t, eye: cam.eye, f: cam.f, u: cam.u, C: cam.C, fov: cam.fov, bend: cam.bend, light: up ? sun : norm([-sun[0], -sun[1], .42]), sunC, ambS, ambG, hor, zen, night,
-    glow: up ? mix([1, .42, .14], [.55, .46, .34], sstep(.05, .5, sy)).map(v => v * sstep(-.02, .08, sy)) : [.05, .07, .13], fog: [24 + 8 * m, 60], shOn: Math.abs(sy) > .03, shExt: 34 + 8 * m, shY: cine ? world.landing.y : mix([P.y], [D.y], G.m)[0],
+    glow: up ? mix([1, .42, .14], [.55, .46, .34], sstep(.05, .5, sy)).map(v => v * sstep(-.02, .08, sy)) : [.05, .07, .13], fog: [26 + 8 * m, 60], shOn: Math.abs(sy) > .03, shExt: 34 + 8 * m, shY: cine ? world.landing.y : mix([P.y], [D.y], G.m)[0],
     giant: [-.62, .42, -.72], giantC: p.giant, cloud: mix(nh, mix(hor, [1, 1, 1], .55), day), beltV: G.perks.has('belts') ? 5.8 : 3.6,
     grid: G.mode === 'drone' && G.tool ? G.m : 0, cut: cine ? 0 : G.m, sel: selGlow, scan: scan ? [delta(scan.x - cam.C[0]), scan.r, delta(scan.z - cam.C[2]), scan.life] : [0, 0, 0, 0], nPL: n, PL, PLC,
-    tool: G.mode === 'walk' && G.m < .05 && !cine ? { x: Math.sin(P.bob) * .012 * P.walk, y: -Math.abs(Math.cos(P.bob)) * .014 * P.walk + (digging ? Math.sin(G.t * 60) * .004 : 0), z: digging ? .03 : 0, on: digging ? 1 : .2 } : null };
+    shade: .6 * day * (up ? 1 : .3), ridge: p.rock.map((v, i) => v * (ambS[i] * .8 + sunC[i] * .2) + hor[i] * .1), aur: p.cap,
+    tool: G.mode === 'walk' && G.m < .05 && !cine && !bro.lent('digger') ? { x: Math.sin(P.bob) * .012 * P.walk, y: -Math.abs(Math.cos(P.bob)) * .014 * P.walk + (digging ? Math.sin(G.t * 60) * .004 : 0), z: digging ? .03 : 0, on: digging ? 1 : .2 } : null };
 }
 const HALF = Math.PI / 2, TINT = {}; let selGlow = null;
 function drawThings() {
@@ -586,13 +700,15 @@ function drawThings() {
   const sy = cine?.y || 0;
   // While you build from above, the ship turns to glass so it never hides a belt.
   const glass = G.mode === 'drone' && G.tool && !cine; R.put('ship', L.x + .5, L.y + sy, L.z + .5, 0, 0, 1, 0, 0, 1, 1, 1, glass ? .3 : 1, !!glass);
-  if (cine?.flame) { R.put('flame', L.x + .5, L.y + sy + .3, L.z + .5, 0, 1); for (let i = 0; i < 3; i++) if (sy < 14) spark(L.x + .5 + (Math.random() - .5) * 2, L.y + .2, L.z + .5 + (Math.random() - .5) * 2, [.9, .84, .78], 5, .3); R.beam([0, L.y + sy - .6, 0], [0, L.y + sy - .6, 0], 5, [1, .55, .2]); }
+  if (cine?.flame) { R.put('flame', L.x + .5, L.y + sy + .3, L.z + .5, 0, 1); if (sy < 16) for (let i = 0; i < 2; i++) { const q = Math.random() * 6.28, v = 2.5 + Math.random() * 3.5; puff(L.x + .5 + Math.cos(q), L.y + .3, L.z + .5 + Math.sin(q), .7, 2.2, .5, [.93, .88, .84], Math.cos(q) * v, .5, Math.sin(q) * v); } R.beam([0, L.y + sy - .6, 0], [0, L.y + sy - .6, 0], 5, [1, .55, .2]); }
   for (const r of world.relics) if (!r.got) {
     const x = delta(r.x - cam.C[0]), z = delta(r.z - cam.C[2]), d = Math.hypot(x, z), k = clamp(1.25 - d / 85, 0, 1) * clamp((d - 1) / 5, .15, 1);
     R.put('relic', r.x, r.y, r.z, 0, 1); R.beam([x, r.y, z], [x, r.y + 70, z], .55, [.62, .3, 1].map(v => v * k), 1); R.beam([x, r.y + 1.2, z], [x, r.y + 1.2, z], 2.2, [.35, .16, .6]);
   }
   const night = clamp(1 - sim.sunlight * 1.4, 0, 1);
   for (const l of lights) if (l.d < 55 && l[3] > 10) { const p = [delta(l[0] - cam.C[0]), l[1], delta(l[2] - cam.C[2])]; R.beam(p, p, 1.9, [.5, .36, .2].map(v => v * (.15 + night))); }
+  drawBro();
+  for (const p of puffs) { const q = p.t / p.life; R.put('puff', p.x, p.y, p.z, p.x * 9 + q, 0, p.s * (1 + q * 2.6), .05, 0, ...p.c, p.a * Math.sin(Math.min(1, q * 1.15 + .12) * Math.PI) ** .8, true); }
   if (G.m > .02 && !cine) R.put('suit', P.x, P.y + P.lift, P.z, P.yaw - HALF, P.walk);
   for (const p of parts) R.put('pebble', p.x, p.y, p.z, p.t * 9, 0, p.s * 2.6 * Math.min(1, p.t * 3), .12, 0, ...p.c);
 
@@ -617,9 +733,9 @@ let last = 0, slow = 0, saveT = 15;
 function frame(now) {
   if (!window.__manual) requestAnimationFrame(frame);
   const raw = (now - last) / 1000, dt = Math.min(.05, raw || .016); last = now;
-  if (G.mode !== 'title' && !$('menu').hidden) return;
+  if (!$('menu').hidden) return;
   update(dt); render();
-  if (raw < .5 && !document.hidden) { slow = slow * .96 + raw * .04; if (slow > .027 && G.t > 4) { slow = .017; if (R.scale > .6) R.scale *= .84; else R.shadows = false; } }
+  if (raw < .5 && !document.hidden) { slow = slow * .96 + raw * .04; if (slow > .027 && G.t > 4) { slow = .017; if (SET.q === 'auto') { if (R.scale > .72) R.scale *= .85; else if (R.post) R.post = false; else if (R.shadows) R.shadows = false; else if (R.scale > .5) R.scale *= .85; } } }
   if ((saveT -= dt) < 0) { saveT = 15; save(); }
 }
 function render() { R.remesh(4); drawThings(); R.draw(frameState()); drawMarks(); }
@@ -629,16 +745,17 @@ function begin() { G.mode = 'walk'; cine = null; G.m = 0; $('title').hidden = tr
 function boot() {
   try { R = new Renderer($('c')); } catch (e) { $('fail').hidden = false; $('fail').textContent = 'This game needs WebGL 2, which this browser has turned off or does not support.'; console.error(e); return; }
   const shapes = Object.keys(ITEMS).map(k => ({ key: k, model: ITEMS[k].shape, h: { chunk: .26, shard: .34, ingot: .12, plate: .08, chip: .08, cell: .24 }[ITEMS[k].shape], tint: rgb(ITEMS[k].color), zoom: ITEMS[k].shape === 'shard' ? .3 : .27 }));
-  ICON = R.icons([...shapes, { key: 'dig', model: 'tool', h: .1, zoom: .56 }, ...Object.keys(BUILD).map(k => BUILD[k].block ? { key: k === 'rock' ? 'rockB' : k, model: k === 'rock' ? 'boulder' : 'cube', h: k === 'rock' ? .8 : 0, tint: rgb({ lamp: '#ffd98a', panel: '#f1efe8', rock: '#a08fa8' }[k]), zoom: 1.05 } : { key: k, model: k, h: k === 'wind' ? 3.6 : k === 'belt' ? .2 : 1, zoom: k === 'wind' ? 3 : 1.12 })]);
+  ICON = R.icons([...shapes, { key: 'ship', model: 'ship', h: 8, zoom: 6.4 }, { key: 'relic', model: 'relic', h: 2, zoom: 1.35 }, { key: 'bro', model: 'bro', h: 1.96, zoom: .56, face: true }, { key: 'dig', model: 'tool', h: .1, zoom: .56 }, ...Object.keys(BUILD).map(k => BUILD[k].block ? { key: k === 'rock' ? 'rockB' : k, model: k === 'rock' ? 'boulder' : 'cube', h: k === 'rock' ? .8 : 0, tint: rgb({ lamp: '#ffd98a', panel: '#f1efe8', rock: '#a08fa8' }[k]), zoom: 1.05 } : { key: k, model: k, h: k === 'wind' ? 3.6 : k === 'belt' ? .2 : 1, zoom: k === 'wind' ? 3 : 1.12 })]);
   const s = readSave();
   if (s) { try { loadGame(s); $('go').textContent = `Continue on ${world.name}`; $('fresh').hidden = false; } catch (e) { console.warn(e); newGame(); } } else newGame();
+  $('sayFace').src = ICON.bro; try { Object.assign(SET, JSON.parse(localStorage.getItem('overburden-set')) || {}); } catch { /* defaults */ } applySettings();
   G.titleTod = G.tod; cine = { k: 'title', t: 0 };
   setupInput();
   $('go').onclick = begin; $('fresh').onclick = () => { newGame(); begin(); };
   $('keys').hidden = touch; $('taps').hidden = !touch;
   $('go').disabled = false; syncUI();
   $('c').addEventListener('webglcontextlost', e => { e.preventDefault(); save(); }); $('c').addEventListener('webglcontextrestored', () => location.reload());
-  Object.assign(window, { __g: { G, P, D, R, get sim() { return sim; }, get world() { return world; }, update, render, begin, toggleDrone, tryPlace, doScan, openPanel, launch, choose, give, need, pick, screenRay, project, get cine() { return cine; }, set hover(h) { hover = h; }, syncUI, takeRelic, paintStart, paintMove, setPaint(v) { paint = v; } } });
+  Object.assign(window, { __g: { G, P, D, R, get sim() { return sim; }, get world() { return world; }, update, render, begin, toggleDrone, tryPlace, doScan, openPanel, launch, choose, give, need, pick, screenRay, project, get cine() { return cine; }, set hover(h) { hover = h; }, syncUI, takeRelic, paintStart, paintMove, setPaint(v) { paint = v; }, bro, broEnt, SET, applySettings, get puffs() { return puffs; } } });
   requestAnimationFrame(t => { last = t; frame(t); });
 }
 boot();

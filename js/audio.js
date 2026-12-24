@@ -18,8 +18,8 @@ function startPad() {
   const play = () => { if (ac && on && !document.hidden) for (const f of chords[i++ % 4]) { tone(f, 11, { type: 'sine', v: .022, a: 4 }); tone(f * 2.003, 9, { type: 'sine', v: .007, a: 4 }); } }; play(); pad = setInterval(play, 9000);
 }
 export const sound = {
-  wake() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.gain.value = .7; out.connect(ac.destination); startPad(); } catch { return; } } if (ac.state === 'suspended') ac.resume().catch(() => {}); },
-  toggle() { on = !on; if (out) out.gain.value = on ? .7 : 0; return on; },
+  wake() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); out = ac.createGain(); out.gain.value = on ? .7 : 0; out.connect(ac.destination); startPad(); } catch { return; } } if (ac.state === 'suspended') ac.resume().catch(() => {}); },
+  set(v) { on = v; if (out) out.gain.value = on ? .7 : 0; },
   dig() { noise(.07, 900 + Math.random() * 700, .07, { q: 3 }); }, crack() { noise(.16, 500, .2, { to: 160 }); tone(150, .1, { to: 70, v: .12 }); },
   place() { tone(300, .07, { to: 190, v: .12, type: 'square' }); noise(.05, 2200, .05); }, pop() { tone(260, .09, { to: 520, v: .09 }); },
   link() { tone(520, .08, { v: .08 }); tone(780, .1, { v: .08, at: .06 }); }, tick() { tone(900, .03, { v: .04 }); }, no() { tone(170, .12, { type: 'square', v: .05, to: 130 }); },
@@ -27,3 +27,14 @@ export const sound = {
   scan() { tone(300, 1.1, { to: 1500, v: .06, type: 'sine' }); noise(1.2, 400, .05, { to: 4000 }); }, drone() { tone(210, .3, { to: 520, v: .05, type: 'sawtooth' }); },
   jump() { noise(.08, 500, .05); }, land() { noise(.12, 180, .22, { type: 'lowpass' }); }, step() { noise(.05, 380 + Math.random() * 150, .035); }, launch(d = 5.5) { noise(d, 90, .55, { type: 'lowpass', a: .8, to: 420 }); },
 };
+// A small voice made of buzzes. Questions go up at the end, and everything is a question.
+sound.babble = (text, vol = 1) => {
+  if (!ac || !on) return; const n = Math.min(13, Math.max(1, (text.match(/[aeiouy]+/gi) || []).length)), base = 395 + Math.random() * 40, q = /\?/.test(text), yell = /!|[A-Z]{3}/.test(text);
+  for (let i = 0; i < n; i++) {
+    const t = now() + i * .098 + Math.random() * .012, d = .078, f = base * (1 + Math.sin(i * 2.3 + text.length) * .13 + (q && i > n - 3 ? .16 + (i - n + 3) * .12 : 0)) * (yell ? 1.18 : 1), s = ac.createOscillator(), b = ac.createBiquadFilter(), g = ac.createGain();
+    s.type = 'sawtooth'; s.frequency.setValueAtTime(f * .94, t); s.frequency.linearRampToValueAtTime(f * 1.05, t + d); b.type = 'bandpass'; b.Q.value = 3.2; b.frequency.setValueAtTime(900 + Math.random() * 500, t); b.frequency.linearRampToValueAtTime(1500 + Math.random() * 900, t + d);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.1 * vol, t + .014); g.gain.linearRampToValueAtTime(0, t + d); s.connect(b).connect(g).connect(out); s.start(t); s.stop(t + d + .02);
+  }
+};
+sound.bump = () => { noise(.1, 260, .3, { type: 'lowpass' }); tone(170, .12, { to: 95, v: .16 }); };
+sound.patter = v => noise(.035, 950 + Math.random() * 350, .035 * v, { q: 2 });

@@ -391,6 +391,7 @@ export function meshChunk(w, cx, cz, pal) {
       const p = (id === B.TOP ? B.SOIL : id >= B.IRON && id <= B.CRYSTAL ? B.DEEP : id) * 3; r += pal[p]; g += pal[p + 1]; b += pal[p + 2]; c++;
       if (id === B.IRON) fe++; else if (id === B.COPPER) cu++; else if (id === B.CRYSTAL) cr++; else if (id === B.TOP) gr++; else if (id === B.SPENT) sp++;
     }
+    let near = 0; for (let q = 0; q < 8 && !near; q++) { const Y = y - (q >> 1 & 1); if (Y >= 0 && Y < H && w.pin[idx(x - (q & 1), Y, z - (q >> 2))]) near = 1; } if (near) CD[o + 6] *= .55;
     c ||= 1; CD[o + 7] = Math.sqrt(r / c); CD[o + 8] = Math.sqrt(g / c); CD[o + 9] = Math.sqrt(b / c); CD[o + 10] = fe / c; CD[o + 11] = cu / c; CD[o + 12] = cr / c; CD[o + 13] = gr / c; CD[o + 14] = sp / c; CD[o + 15] = lk ? li / lk / 15 : 0;
     return o;
   };
