@@ -1,6 +1,6 @@
 # Uncle Sam Mans Sky
 
-A sci-fi building adventure for the browser: part voxel digging, part factory automation, part planet hopping. Dig up a planet, turn it into a factory, and build your way to the next world in a rocket that wears a top hat.
+A sci-fi building adventure for the browser: part voxel digging, part factory automation, part planet hopping. Dig up a planet, turn it into a factory, and build your way to the next world. You play Sam. Your little brother is coming too.
 
 ![Title screen](docs/title.jpg)
 
@@ -28,36 +28,46 @@ Three relics on each planet unlock new machines and upgrades.
 
 ## The little brother
 
-He is eight, he is called Tater, and he is coming with you. He walks too close, runs into you, asks questions without waiting for the answer, and wants to borrow your digger, scanner, jetpack and drone.
+He is eight, he is called Tater, and he never stops moving. He walks too close, runs into you, asks questions without waiting for the answer, and wants to borrow your digger, scanner, jetpack and drone.
 
-![Tater standing too close](docs/brother.jpg)
+![Tater handing over a rock](docs/brother.jpg)
 
-- Say yes and he runs off with it for a while. He sometimes comes back with rock and ore.
-- Say no and he keeps asking.
-- Say nothing and he may just take it.
-- A snack made of fiber buys about a minute of quiet. You can also send him to wait by the ship, which works until he gets bored.
+- Send him to find rocks and he comes back about 15 seconds later with a rock.
+- Say yes to a loan and he runs off with your tool for a while. He sometimes comes back with rock and ore.
+- Say no and he keeps asking. Say nothing and he may just take it.
+- A snack made of fiber buys about a minute of quiet.
+- Yell at him a few times and he thinks clearly for half a minute, with advice about your factory that is actually true.
 
 You can rename him or leave him at home from the menu.
+
+## After dark
+
+Every night an alien walks in, covers your machines in goo and helps itself to your pack. Your digger only tickles it. Yell at Tater until he goes into Duty Mode, turns into a beast and sends it into orbit. The menu can switch the monster off.
+
+![Duty Mode](docs/night.jpg)
 
 ## Controls
 
 | Action | Keyboard and mouse | Touch |
 | --- | --- | --- |
-| Walk | WASD | Left thumb |
+| Walk | E S D F | Left thumb |
 | Look | Mouse | Right thumb |
 | Jump, jetpack | Space, hold | Jump, hold |
 | Dig | Left button | Dig |
 | Build | Right button | Build |
-| Turn a machine | R | Turn |
+| Turn a machine | T | Turn |
 | Drone view | V | Drone button |
-| Scan for ore | F | Scan button |
-| Open a machine, talk to your brother | E | Tap it |
+| Scan for ore | G | Scan button |
+| Open a machine, talk to your brother | R | Tap it |
 | Answer your brother | Y or N | Buttons |
+| Yell at your brother | Q | From his panel, or the Duty Mode button at night |
+| Send him for rocks | A | From his panel |
+| Cancel, close | W or Esc | |
 | Menu | M or Esc | Menu button |
 
-The menu has a Light graphics setting for phones and older computers.
+All the keys are in one table, `CTRL`, near the top of `js/main.js`. The menu has a Light graphics setting for phones and older computers.
 
-In the drone view, drag to lay belts. Pan with WASD, a right-button drag or two fingers, and zoom with the wheel or a pinch.
+In the drone view, drag to lay belts. Pan with E S D F, a right-button drag or two fingers, and zoom with the wheel or a pinch.
 
 ## Code
 
@@ -65,7 +75,10 @@ In the drone view, drag to lay belts. Pan with WASD, a right-button drag or two 
 | --- | --- |
 | `js/world.js` | Planet generation, block storage, and turning blocks into smooth terrain. No graphics calls. |
 | `js/sim.js` | The factory: belts, machines, recipes, power, deliveries. No graphics calls. |
-| `js/brother.js` | The little brother: movement, moods, borrowing, and everything he says. |
+| `js/brother.js` | The little brother: movement, moods, borrowing, errands, and everything he says. |
+| `js/tater.js` | His body: the mesh, a 15-bone skeleton, and a walk that plants his feet on the drawn ground. |
+| `js/night.js` | The night raid, Duty Mode and the fight. |
+| `js/monsters.js` | The beast and the alien. |
 | `js/models.js` | Every model, built in code. There are no asset files. |
 | `js/render.js` | WebGL 2 renderer and shaders. |
 | `js/audio.js` | Synthesised sound. |
